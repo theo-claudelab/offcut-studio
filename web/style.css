@@ -130,3 +130,4 @@ dialog.full{height:96dvh;max-height:96dvh;max-width:1100px;overflow:hidden;flex-
 .steps{margin:0;padding:0;list-style:none;display:grid;gap:10px}.steps li{display:flex;gap:14px;align-items:center;background:var(--low);border-radius:16px;padding:14px}.steps i{flex:none;width:44px;height:44px;border-radius:12px;background:var(--hi);color:var(--on);align-items:center;justify-content:center}
 summary{min-height:44px;display:flex;align-items:center;font-weight:650;cursor:pointer}details a{color:var(--ink)}
 #top{gap:0}#top .ic svg{width:21px}
+.field{display:grid;gap:8px;font-weight:650}#srvcode{font-size:22px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}#srvcode::placeholder{font-weight:500}.guide{display:grid;place-items:center;text-decoration:none;color:inherit}

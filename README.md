@@ -2,21 +2,23 @@
 
 A phone-first music studio in the browser. Bring in links, videos or audio, trim the pieces you want, arrange them on tracks, play instruments, record your voice, pull songs apart into stems, and export an MP3 or WAV.
 
-## Start it
+The app is live at https://offcut-studio-seven.vercel.app and can be installed from there. It works without a server.
 
-On a Mac with [Homebrew](https://brew.sh), or on Linux, paste this into Terminal:
+## Run the server
 
-    curl -L https://github.com/theo-claudelab/offcut-studio/archive/refs/heads/main.tar.gz | tar xz && cd offcut-studio-main && ./start.sh
+The server adds link imports and six-part AI splitting. The [step-by-step guide](https://offcut-studio-seven.vercel.app/server.html) covers Ubuntu, Mac and Windows. In short, on Ubuntu:
 
-It checks for Python 3.10 to 3.13, ffmpeg, Deno and cloudflared, and offers to install what's missing through Homebrew. The first run needs several GB of space (most on Linux, up to 6 GB); the first AI split also downloads its model. Next time, just run `./start.sh` in that folder.
+    sudo apt update && sudo apt install -y curl ffmpeg && curl -fsSL https://offcut-studio-seven.vercel.app/install.sh | bash
 
-On Windows, use WSL or Docker.
+It installs into `~/offcut-studio-main` (Python, Deno, cloudflared and the Python packages stay inside that folder), then prints an address and a code. In the app, tap the palette button, **Link a server**, and type both. Run the same command to update and start it again.
 
-**On your phone:** browsers only allow the microphone on secure (https) addresses. Install [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) and `start.sh` prints a private https address to open on your phone. Anyone who has that address can use your studio while it's running, so don't post it. Then use "Add to Home Screen" to install it like an app. On Android, Offcut then also appears in the Share menu of TikTok and YouTube.
+**The code:** every request needs it, apart from a check that the server exists. It's new on each start unless you set `OFFCUT_CODE`. Ten wrong tries in a minute pause linking for a minute.
 
-**Hosting the app itself:** the `web` folder can sit on any https static host, so the app is always on your phone even when your computer is off. This one is at https://offcut-studio-seven.vercel.app and updates on every push to `main`. To give it links and AI splitting, run `./start.sh`, then paste the https address it prints into the app (palette button, Studio server). Hosting your own copy? Start with `OFFCUT_APP=https://your-app-address ./start.sh`.
+**From a clone:** `./start.sh` does the same without updating.
 
-**Docker:** `docker build -t offcut . && docker run -p 8000:8000 offcut`
+**Docker:** `docker build -t offcut . && docker run -p 8000:8000 offcut`. The code is in the container's log. Phones need an https address, so put it behind a tunnel or proxy.
+
+**Hosting your own copy of the app:** put the `web` folder on any https static host and start the server with `OFFCUT_APP=https://your-app-address`.
 
 ## What runs where
 
@@ -30,7 +32,7 @@ Without the server the left column still works, so the `web` folder can sit on a
 
 - **Run the server at home if you can.** YouTube often refuses requests from cloud hosts.
 - **Sites that ask you to sign in:** export a `cookies.txt` from your browser and start with `OFFCUT_COOKIES=/path/to/cookies.txt ./start.sh`. Keep that file private.
-- **Links suddenly failing** usually means a site changed. Restart `start.sh`; it updates yt-dlp.
+- **Links suddenly failing** usually means a site changed. Restart the server; it updates yt-dlp.
 - **Piano and guitar** are the weakest parts of this AI model, especially piano. Vocals, drums and bass are strong.
 - Only use sounds you have the right to use. Downloading may be against a site's terms.
 - Themes, your own colors and installing are under the palette button.

@@ -7,7 +7,7 @@ import { loadDemo } from './demo.js';
 import { THEMES, pick, applyTheme, palette, chosen } from './theme.js';
 import { openPlayer, openEditor } from './player.js';
 import { renderPart, instOf, files } from './instruments.js';
-import { home } from './api.js';
+import { home, linkServer, unlinkServer } from './api.js';
 
 const $ = q => document.querySelector(q), $$ = q => [...document.querySelectorAll(q)];
 const el = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
@@ -53,7 +53,7 @@ function working(title, note, onStop) {
 const oops = e => { if (e?.name === 'AbortError') return; console.error(e); return e instanceof UserError ? e.message : 'Something went wrong. Please try again.'; };
 
 // ---------- Adding sounds ----------
-const SERVER_NOTE = inClaude ? 'Links need the Offcut studio server, which this preview doesn’t have. Until you run it, save the video to your phone and open it here as a file.' : 'Links need your studio server. Start it, then connect it under the palette button at the top. You can still open videos saved on your phone.';
+const SERVER_NOTE = inClaude ? 'Links need the Offcut studio server, which this preview doesn’t have. Until you run it, save the video to your phone and open it here as a file.' : 'Links need a studio server. Link yours, or open a video saved on your phone.';
 function addSheet() {
   const s = sheet(`<h2>Add a sound</h2>
     <button class="pick" style="--k:var(--k0)" data-add="link"><i data-i="link"></i><span><b>Paste a link</b>YouTube, TikTok, Instagram, SoundCloud</span></button>
@@ -72,7 +72,7 @@ async function linkSheet(url = '', error = '') {
     getLink(m[0]);
   };
   go.onclick = run; i.onkeydown = e => { if (e.key === 'Enter') run(); }; i.oninput = () => { err.hidden = true; };
-  if (!server.on) await checkServer(); if (!server.links && s.isConnected) { err.hidden = false; err.textContent = SERVER_NOTE; go.textContent = 'Open a file instead'; go.onclick = () => $('#file').click(); i.onkeydown = null; }
+  if (!server.on) await checkServer(); if (!server.links && s.isConnected) { err.hidden = false; err.textContent = server.locked ? 'Your server has restarted or needs its code. Link it again with the code it shows now.' : SERVER_NOTE; i.oninput = null; go.textContent = 'Open a file instead'; go.onclick = () => $('#file').click(); i.onkeydown = null; if (!inClaude) { const l = el('<button class="go">Link a server</button>'); l.onclick = () => serverSheet('', () => linkSheet(i.value)); go.className = 'soft'; go.before(l); } }
 }
 async function getLink(url) {
   const w = working('Getting the sound', 'Finding the video');
@@ -189,7 +189,7 @@ async function stemSheet() {
   };
   s.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.m) { if (b.dataset.m === 'ai' && !server.stems) { await checkServer(); if (!server.stems) return toast(inClaude ? 'AI splitting needs the Offcut studio server, which this preview doesn’t have.' : 'AI splitting needs the Offcut studio server. Start it, then try again.'); } ai = b.dataset.m === 'ai'; preset('all'); }
+    if (b.dataset.m) { if (b.dataset.m === 'ai' && !server.stems) { await checkServer(); if (!server.stems) return inClaude ? toast('AI splitting needs the Offcut studio server, which this preview doesn’t have.') : serverSheet('', () => stemSheet()); } ai = b.dataset.m === 'ai'; preset('all'); }
     else if (b.dataset.pre) preset(b.dataset.pre); else if (b.dataset.s) keep.has(b.dataset.s) ? keep.delete(b.dataset.s) : keep.add(b.dataset.s);
     else if (b.parentElement.id === 'join') join = b === b.parentElement.children[1]; else if (b.classList.contains('go')) return splitStems(c.id, ai, PARTS.map(p => p[0]).filter(k => keep.has(k)), join && keep.size > 1);
     ui();
@@ -272,21 +272,42 @@ async function install() {
   sheet(iOS ? `<h2>Put Offcut on your home screen</h2><ol class="steps"><li><i data-i="share"></i><span>Tap <b>Share</b> in your browser. It may be behind the ••• button.</span></li><li><i data-i="plus"></i><span>Scroll down and tap <b>Add to Home Screen</b>.</span></li><li><i data-i="phone"></i><span>Tap <b>Add</b>, then open Offcut from your home screen.</span></li></ol><p>Songs you’ve started here stay in the browser. The home screen app keeps its own.</p>` : `<h2>Install Offcut</h2><p>Open your browser’s menu (⋮) and choose <b>Install app</b> or <b>Add to Home screen</b>.</p>`);
 }
 $('#install').onclick = e => { if (e.target.closest('.no')) { try { localStorage.setItem('offcut-noinstall', 1); } catch {} $('#install').hidden = true; } else if (e.target.closest('button')) install(); };
+const where = () => (home() || location.origin).replace(/^https?:\/\//, '');
+function serverSheet(address = '', then) {
+  const s = sheet(`<h2>Link your server</h2><p>Type the address and code from the window where the server is running.</p>
+    <label class="field">Address<input type="text" id="srv" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="something.trycloudflare.com"></label>
+    <label class="field">Code<input type="text" id="srvcode" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="ABCD-2345"></label>
+    <p class="err" role="alert" hidden></p><button class="go">Link</button>
+    <a class="soft guide" href="server.html" target="_blank" rel="noopener">Set up your own server</a>${server.on ? '<button class="soft" id="unlink">Unlink</button>' : ''}`);
+  const f = s.querySelector('#srv'), c = s.querySelector('#srvcode'), err = s.querySelector('.err'), go = s.querySelector('.go'), no = m => { err.textContent = m; err.hidden = false; };
+  f.value = address || home() || (server.on || server.locked ? location.origin : ''); (f.value ? c : f).focus();
+  c.oninput = () => { err.hidden = true; const v = c.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8), end = c.selectionStart === c.value.length; if (end) c.value = v.length > 4 ? v.slice(0, 4) + '-' + v.slice(4) : v; }; f.oninput = () => { err.hidden = true; };
+  const run = async () => {
+    let u = f.value.trim(); if (!u) return f.focus(), no('Type the address first.'); if (!/^https?:\/\//.test(u)) u = (/^(localhost|127\.)/.test(u) ? 'http://' : 'https://') + u;
+    try { u = new URL(u).origin; } catch { return no('That doesn’t look like an address.'); }
+    if (u.startsWith('http:') && location.protocol === 'https:' && !/\/\/(localhost|127\.0\.0\.1)(:|$)/.test(u)) return no('Use the address that starts with https.');
+    if (!c.value.trim()) return c.focus(), no('Type the code too.');
+    go.disabled = true; go.textContent = 'Linking…';
+    try { await linkServer(u === location.origin ? '' : u, c.value); if (!s.isConnected) return; if (then) then(); else closeSheet(); toast('Linked. Links and AI splitting are on.'); }
+    catch (e) { no(oops(e)); go.disabled = false; go.textContent = 'Link'; }
+  };
+  go.onclick = run; f.onkeydown = e => { if (e.key === 'Enter') c.focus(); }; c.onkeydown = e => { if (e.key === 'Enter') run(); };
+  if (s.querySelector('#unlink')) s.querySelector('#unlink').onclick = () => { unlinkServer(); closeSheet(); toast('Unlinked.'); };
+}
 function recolor() { applyTheme(true); heads(); status(); redraw(); }
 function look() {
   const demo = p => `--a:${p.bg};--b:${p.up};--t:${p.ink}`;
   const s = sheet(`<h2>Make it yours</h2><div class="themes">${THEMES.map(t => `<button data-t="${t.id}" style="${demo(palette(t))}"><span class="mini">${[[5, 60, 0], [22, 70, 1], [0, 46, 3]].map(([x, w, c]) => `<u style="margin-left:${x}%;width:${w}%;background:${t.clips[c]}"></u>`).join('')}<em style="background:${t.accent}"></em></span>${t.name}</button>`).join('')}<button data-t="own" class="own"></button></div>
     <div id="mine" class="row"><label class="soft grow">Background<input type="color" id="cbg"></label><label class="soft grow">Buttons<input type="color" id="cac"></label></div>
     ${canInstall() ? '<button class="go" id="inst">Put Offcut on your phone</button>' : ''}
-    ${inClaude ? '' : '<h2>Studio server</h2><p>Needed for links and AI splitting. Paste the https address that start.sh shows.</p><div class="row"><input type="url" id="srv" class="grow" placeholder="https://…" autocomplete="off" aria-label="Studio server address"><button class="soft" id="srvgo">Connect</button></div><p id="srvst" role="status"></p>'}
+    ${inClaude ? '' : `<h2>Studio server</h2><p id="srvst">${server.on ? `Linked to ${where()}. Links and AI splitting are on.` : 'A free helper you run on a computer. It brings in links and splits songs with AI.'}</p><button class="soft" id="srvgo">${server.on ? 'Change or unlink' : 'Link a server'}</button>`}
     <details><summary>Sound credits</summary><p>Piano, organ, guitars, bass, strings, trumpet and saxophone: <a href="https://github.com/gleitz/midi-js-soundfonts" target="_blank" rel="noopener">FluidR3 GM</a> by Frank Wen, via Benjamin Gleitzman, <a href="https://creativecommons.org/licenses/by/3.0/us/" target="_blank" rel="noopener">CC BY 3.0</a>, a selection with pitches shifted. Drum kit: <a href="https://github.com/sfzinstruments/virtuosity_drums" target="_blank" rel="noopener">Virtuosity Drums</a>, played by Austin McMahon, CC0.</p></details>`);
   const ui = () => { s.querySelectorAll('.themes button').forEach(b => { b.classList.toggle('on', b.dataset.t === pick.id); b.setAttribute('aria-pressed', b.dataset.t === pick.id); }); s.querySelector('#mine').hidden = pick.id !== 'own'; const o = s.querySelector('.own'); const was = pick.id; pick.id = 'own'; const t = chosen(), p = palette(t); pick.id = was; o.style.cssText = demo(p); o.innerHTML = `<span class="mini">${[[5, 60, 0], [22, 70, 1], [0, 46, 3]].map(([x, w, c]) => `<u style="margin-left:${x}%;width:${w}%;background:${t.clips[c]}"></u>`).join('')}<em style="background:${t.accent}"></em></span>Your own`; };
   s.querySelector('#cbg').value = pick.bg; s.querySelector('#cac').value = pick.accent; ui();
   s.addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (b) { pick.id = b.dataset.t; recolor(); ui(); } });
   s.querySelector('#cbg').oninput = e => { pick.bg = e.target.value; recolor(); ui(); }; s.querySelector('#cac').oninput = e => { pick.accent = e.target.value; recolor(); ui(); };
   if (s.querySelector('#inst')) s.querySelector('#inst').onclick = install;
-  const f = s.querySelector('#srv'); if (!f) return; const st = s.querySelector('#srvst'); f.value = home(); st.textContent = server.on ? 'Connected.' : 'Not connected.';
-  s.querySelector('#srvgo').onclick = async () => { let u = f.value.trim().replace(/\/+$/, ''); if (u && !/^https?:\/\//.test(u)) u = 'https://' + u; try { u = u && new URL(u).origin; } catch { st.textContent = 'That doesn’t look like an address.'; return; } if (u.startsWith('http:') && location.protocol === 'https:' && !/localhost|127\.0\.0\.1/.test(u)) { st.textContent = 'Use the https address. Browsers block plain http here.'; return; } try { u ? localStorage.setItem('offcut-server', u) : localStorage.removeItem('offcut-server'); } catch {} st.textContent = 'Connecting…'; await checkServer(); st.textContent = server.on ? 'Connected. Links and AI splitting are on.' : u ? 'No answer. Check that start.sh is running and was started with this app’s address (see the README).' : 'Not connected.'; };
+  if (s.querySelector('#srvgo')) s.querySelector('#srvgo').onclick = () => serverSheet();
 }
 
 // ---------- Main screen ----------
@@ -348,6 +369,8 @@ if ('serviceWorker' in navigator && !inClaude) navigator.serviceWorker.register(
   let ok = false; if (last) { try { ok = await store.open(last); } catch {} }
   let seen = false; try { seen = localStorage.getItem('offcut-seen'); } catch {}
   if (!ok && !seen) await loadDemo().catch(e => console.warn('No demo', e)); fit(); if (!ok) { S.undo = []; pop(S.song.clips.map(c => c.id)); } status(); document.body.dataset.ready = 1;
+  const hash = () => { const to = new URLSearchParams(location.hash.slice(1)).get('server'); if (to && !inClaude) { history.replaceState(null, '', location.pathname + location.search); serverSheet(to); return true; } }; // from the server's QR code
+  addEventListener('hashchange', hash); if (hash()) return;
   const q = new URLSearchParams(location.search), link = [q.get('url'), q.get('text'), q.get('title')].map(x => x?.match(/https?:\/\/\S+/)?.[0]).find(Boolean); // shared into the installed app
   if (link) { history.replaceState(null, '', location.pathname); await checkServer(); server.links ? getLink(link) : linkSheet(link); }
 })();

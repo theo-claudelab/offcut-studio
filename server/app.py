@@ -1,5 +1,6 @@
 """Offcut studio server: link imports (yt-dlp), media conversion (ffmpeg), stem splitting (Demucs)."""
-import json, os, re, shutil, subprocess, tempfile, threading, time, uuid
+import json, os, re, secrets, shutil, subprocess, tempfile, threading, time, uuid
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlparse
@@ -10,6 +11,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+
+from linkcode import new_code
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 WORK = Path(os.environ.get("OFFCUT_WORK", Path(tempfile.gettempdir()) / "offcut-work"))
@@ -31,8 +34,31 @@ ID = re.compile(r"^[0-9a-f]{32}$")
 app = FastAPI(title="Offcut")
 # If the app itself is hosted elsewhere, name its address here so it may use this server.
 ORIGINS = [o.strip().rstrip("/") for o in os.environ.get("OFFCUT_APP", "").split(",") if o.strip()]
-if ORIGINS:
-    app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", "POST"], allow_headers=["content-type"])
+# Nobody can use this server without the code it shows when it starts. A phone swaps the code for a key.
+CODE = os.environ.get("OFFCUT_CODE") or new_code()
+if not os.environ.get("OFFCUT_CODE"):
+    print(f"Offcut code: {CODE}", flush=True)
+keys: set[str] = set()
+misses: deque[float] = deque()
+
+
+def linked(request: Request) -> bool:
+    key = request.headers.get("authorization", "").removeprefix("Bearer ")
+    if not key and re.fullmatch(r"/api/media/[0-9a-f]{32}/preview", request.url.path):
+        key = request.query_params.get("key", "")  # video players can't send headers
+    return key in keys
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    p = request.url.path
+    if p.startswith("/api/") and p not in ("/api/health", "/api/link") and not linked(request):
+        return JSONResponse({"error": "Your studio server needs its code again. Tap the palette button, then Link a server."}, 401)
+    return await call_next(request)
+
+
+if ORIGINS:  # added after the guard, so its refusals can be read by the hosted app too
+    app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", "POST"], allow_headers=["content-type", "authorization"])
 jobs: dict[str, dict] = {}
 media_pool = ThreadPoolExecutor(3)
 stem_pool = ThreadPoolExecutor(1)  # one song at a time; the model uses every core
@@ -277,9 +303,29 @@ class Link(BaseModel):
 
 
 @app.get("/api/health")
-def health():
+def health(request: Request):
     import importlib.util as u
-    return {"app": "offcut", "links": bool(u.find_spec("yt_dlp")), "stems": bool(u.find_spec("demucs"))}
+    return {"app": "offcut", "linked": linked(request), "links": bool(u.find_spec("yt_dlp")), "stems": bool(u.find_spec("demucs"))}
+
+
+class Code(BaseModel):
+    code: str
+
+
+@app.post("/api/link")
+def link(body: Code):
+    now = time.time()
+    while misses and now - misses[0] > 60:
+        misses.popleft()
+    if len(misses) >= 10:
+        raise HTTPException(429, "Too many wrong codes. Wait a minute, then try again.")
+    tidy = lambda c: re.sub(r"[^A-Z0-9]", "", c.upper()).encode()  # noqa: E731
+    if not secrets.compare_digest(tidy(body.code), tidy(CODE)):
+        misses.append(now)
+        raise HTTPException(403, "That code isn’t right. Check the window where the server is running.")
+    key = secrets.token_urlsafe(32)
+    keys.add(key)
+    return {"key": key}
 
 
 @app.post("/api/links")

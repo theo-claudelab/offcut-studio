@@ -5,6 +5,6 @@ WORKDIR /studio
 COPY server/requirements.txt server/
 RUN pip install --no-cache-dir -r server/requirements.txt
 COPY . .
-ENV OFFCUT_WORK=/tmp/offcut-work
+ENV OFFCUT_WORK=/tmp/offcut-work OFFCUT_APP=https://offcut-studio-seven.vercel.app
 EXPOSE 8000
-CMD ["python","-m","uvicorn","app:app","--app-dir","server","--host","0.0.0.0","--port","8000"]
+CMD ["python","-m","uvicorn","app:app","--app-dir","server","--host","0.0.0.0","--port","8000","--no-access-log"]

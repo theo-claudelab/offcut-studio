@@ -1,19 +1,30 @@
 // Talks to the studio server, when there is one. Everything else in the app works without it.
 import { toWav, decode } from './core.js';
 export const home = () => { try { return localStorage.getItem('offcut-server') || ''; } catch { return ''; } }; // where the studio server is, if not here
+const saved = () => { try { return JSON.parse(localStorage.getItem('offcut-key')) || {}; } catch { return {}; } }; // a key only ever goes to the server that gave it
+const key = () => { const k = saved(); return k.at === home() ? k.key : ''; };
+const auth = () => key() ? { authorization: 'Bearer ' + key() } : {};
 const at = p => home() ? home() + '/' + p : p;
-export const server = { on: false, links: false, stems: false, checked: false };
+export const server = { on: false, locked: false, links: false, stems: false, checked: false };
+const off = locked => Object.assign(server, { on: false, links: false, stems: false, locked: !!locked });
 export async function checkServer() {
   try {
-    const r = await fetch(at('api/health'), { signal: AbortSignal.timeout?.(6000) }), j = await r.json();
-    if (j.app === 'offcut') Object.assign(server, { on: true, links: j.links, stems: j.stems }); else server.on = false;
-  } catch { server.on = server.links = server.stems = false; }
+    const r = await fetch(at('api/health'), { headers: auth(), signal: AbortSignal.timeout?.(6000) }), j = await r.json();
+    const on = j.app === 'offcut' && j.linked; Object.assign(server, { on, locked: j.app === 'offcut' && !on, links: on && j.links, stems: on && j.stems });
+  } catch { off(); }
   server.checked = true; return server;
 }
 export class UserError extends Error {}
-async function call(path, init) {
-  let r; try { r = await fetch(at(path), init); } catch (e) { if (e.name === 'AbortError') throw e; throw new UserError('Lost touch with the studio server. Is it still running?'); }
-  if (!r.ok) { let m; try { m = (await r.json()).error; } catch {} throw new UserError(m || 'The studio server had a problem.'); }
+export async function linkServer(address, code) { // '' means the server this page came from
+  let r, j; try { r = await fetch((address && address + '/') + 'api/link', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }), signal: AbortSignal.timeout?.(12000) }); j = await r.json(); } catch { throw new UserError('No answer from that address. Check that the server is running and the address is the newest one.'); }
+  if (!r.ok || !j.key) throw new UserError(j.error || 'That address isn’t an Offcut server.');
+  try { address ? localStorage.setItem('offcut-server', address) : localStorage.removeItem('offcut-server'); localStorage.setItem('offcut-key', JSON.stringify({ at: address, key: j.key })); } catch { throw new UserError('This browser won’t let Offcut save the link. Turn off private browsing and try again.'); }
+  return checkServer();
+}
+export function unlinkServer() { try { localStorage.removeItem('offcut-server'); localStorage.removeItem('offcut-key'); } catch {} off(); }
+async function call(path, init = {}) {
+  let r; try { r = await fetch(at(path), { ...init, headers: { ...init.headers, ...auth() } }); } catch (e) { if (e.name === 'AbortError') throw e; throw new UserError('Lost touch with the studio server. Is it still running?'); }
+  if (!r.ok) { if (r.status === 401) off(true); let m; try { m = (await r.json()).error; } catch {} throw new UserError(m || 'The studio server had a problem.'); }
   return r;
 }
 async function follow(job, onProgress, signal) {
@@ -26,7 +37,7 @@ async function follow(job, onProgress, signal) {
   if (job.state === 'error') throw new UserError(job.error);
   return job.result;
 }
-const remote = async m => ({ kind: 'remote', id: m.id, title: m.title, duration: m.duration, video: m.video, url: at(`api/media/${m.id}/preview`),
+const remote = async m => ({ kind: 'remote', id: m.id, title: m.title, duration: m.duration, video: m.video, url: at(`api/media/${m.id}/preview`) + '?key=' + encodeURIComponent(key()),
   peaks: Float32Array.from(await (await call(`api/media/${m.id}/peaks`)).json(), v => v / 255), peakRate: 100 });
 export async function importLink(url, onProgress, signal) {
   const job = await (await call('api/links', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url }) })).json();

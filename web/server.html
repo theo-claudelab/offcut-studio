@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#24101b">
+<title>Set up an Offcut server</title>
+<meta name="description" content="Run your own free Offcut server on Ubuntu, Mac or Windows, then link your phone with a code.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<style>
+html,body{overflow:auto;height:auto}
+body{display:block;user-select:text;-webkit-user-select:text;touch-action:auto;font-size:17px;line-height:1.5}
+main{max-width:680px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 20px 80px;display:grid;gap:18px}
+main>*{margin:0}
+.home{color:inherit;font:600 16px Unbounded,sans-serif;text-decoration:none;min-height:44px;display:flex;align-items:center;gap:10px}.home img{width:32px;height:32px;border-radius:9px}
+h1{font-size:clamp(28px,8vw,42px)}h2{font-size:21px;margin-top:26px}
+p,li{color:var(--dim)}b,strong{color:var(--ink)}a{color:var(--hi)}
+ol,ul{padding-left:22px;display:grid;gap:8px}
+.cmd{background:var(--low);border-radius:18px;padding:16px;display:grid;gap:12px}
+.cmd code{font:500 15px/1.55 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere;color:var(--ink)}
+.cmd button{justify-self:start;background:var(--hi);color:var(--on);font-weight:700;border-radius:14px;min-height:46px;padding:0 20px}
+pre{background:var(--low);border-radius:18px;padding:16px;overflow:auto;font:500 14px/1.6 ui-monospace,Menlo,Consolas,monospace;color:var(--dim)}pre b{color:var(--hi)}
+.seg button{min-height:46px}
+details{background:var(--up);border-radius:18px;padding:4px 18px}summary{min-height:48px;display:flex;align-items:center;font-weight:650;cursor:pointer;color:var(--ink)}details p{margin:0 0 16px}
+</style>
+</head>
+<body>
+<main>
+  <a class="home" href="./"><img src="icon.svg" alt="">Offcut</a>
+  <h1>Set up your own server</h1>
+  <p>Offcut works without one. A server adds two things: bringing in links from YouTube, TikTok and similar sites, and splitting songs into six parts with AI. It’s free and runs on a computer you own.</p>
+  <p><b>You need</b> a computer that stays on while you use it and about 5 GB of free space, or 10 GB if it has an NVIDIA graphics card. The first download can take a while.</p>
+
+  <h2>1. Run one command</h2>
+  <div class="seg" id="os" role="group" aria-label="Your computer"><button data-o="ubuntu">Ubuntu</button><button data-o="mac">Mac</button><button data-o="win">Windows</button></div>
+
+  <div data-for="ubuntu"><p>Open <b>Terminal</b>, paste this and press Enter. Type your computer’s password if it asks.</p></div>
+  <div data-for="mac"><p>For Macs with Apple silicon (M1 or newer). Install <a href="https://brew.sh" target="_blank" rel="noopener">Homebrew</a> first if you don’t have it. Then open <b>Terminal</b>, paste this and press Return.</p></div>
+  <div data-for="win"><ol><li>Open <b>PowerShell</b> as administrator, run <b>wsl --install</b>, then restart your computer.</li><li>Open <b>Ubuntu</b> from the Start menu and choose a username and password.</li><li>Paste this there and press Enter.</li></ol></div>
+  <div class="cmd"><code id="cmd"></code><button id="copy">Copy</button></div>
+  <p>It downloads everything it needs, then starts the server.</p>
+
+  <h2>2. Link your phone</h2>
+  <p>When it’s ready, the window shows a square code to scan, an address and a link code. They’ll look like this, with your own values:</p>
+<pre>Address:  <b>some-words-here</b>.trycloudflare.com
+Code:     <b>ABCD-2345</b></pre>
+  <ol>
+    <li>Open Offcut on your phone. Tap the palette button, then <b>Link a server</b>.</li>
+    <li>Type the address and the code, then tap <b>Link</b>.</li>
+  </ol>
+  <p>You can also scan the square code with your camera, which fills in the address for you. On iPhone that opens the browser, so type the address yourself if you use Offcut from your home screen.</p>
+
+  <h2>3. Next time</h2>
+  <p>Run the same command again. It updates Offcut and starts the server much faster than the first time. The address and code are new each time, so link your phone again. To stop the server, press <b>Ctrl+C</b> in its window.</p>
+
+  <h2>Who can use it</h2>
+  <p>Only people who have both the address and the code. Anyone you give them to can use your computer to bring in links and split songs until you stop the server, so share them only with people you trust. Your songs stay on your phone, not on the server. Files you send for splitting are cleared after about six hours, the next time the server is used.</p>
+  <p>Only bring in sounds you have the right to use. Downloading may be against a site’s terms.</p>
+
+  <h2>If something goes wrong</h2>
+  <details><summary>“No answer from that address”</summary><p>Check that the server window is still open and the computer is awake. If you restarted the server, use the newest address.</p></details>
+  <details><summary>“That code isn’t right”</summary><p>Use the code shown in the window now. After 10 wrong tries, wait a minute.</p></details>
+  <details><summary>A link won’t download</summary><p>Restart the server, because it updates its downloader each time. Some videos are private or need an account, and YouTube often refuses computers in data centers, so run it at home.</p></details>
+  <details><summary>AI splitting is slow</summary><p>That’s normal without a graphics card. An NVIDIA card with working drivers makes it much faster.</p></details>
+  <details><summary>Remove it</summary><p>Stop the server, then delete the <b>offcut-studio-main</b> folder from your home folder. The AI model is kept separately, in <b>.cache/torch</b> in your home folder.</p></details>
+  <p>The code is on <a href="https://github.com/theo-claudelab/offcut-studio" target="_blank" rel="noopener">GitHub</a>.</p>
+</main>
+<script type="module">
+import './js/theme.js';
+const run = 'curl -fsSL https://offcut-studio-seven.vercel.app/install.sh | bash';
+const apt = 'sudo apt update && sudo apt install -y curl ffmpeg && ' + run;
+const cmds = { ubuntu: apt, mac: run, win: apt };
+const cmd = document.querySelector('#cmd'), copy = document.querySelector('#copy'), tabs = [...document.querySelectorAll('[data-o]')];
+const show = o => { tabs.forEach(b => { b.classList.toggle('on', b.dataset.o === o); b.setAttribute('aria-pressed', b.dataset.o === o); }); document.querySelectorAll('[data-for]').forEach(d => { d.hidden = d.dataset.for !== o; }); cmd.textContent = cmds[o]; copy.textContent = 'Copy'; };
+tabs.forEach(b => { b.onclick = () => show(b.dataset.o); });
+show(/Windows/.test(navigator.userAgent) ? 'win' : /Macintosh/.test(navigator.userAgent) && !navigator.maxTouchPoints ? 'mac' : 'ubuntu');
+copy.onclick = async () => { try { await navigator.clipboard.writeText(cmd.textContent); copy.textContent = 'Copied'; } catch { getSelection().selectAllChildren(cmd); copy.textContent = 'Selected. Now copy it.'; } };
+</script>
+</body>
+</html>
