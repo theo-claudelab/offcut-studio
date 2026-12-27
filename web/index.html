@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Offcut studio</title>
+<meta name="claude:search" content="Offcut is a phone-first music studio, or DAW, in the style of BandLab. Import video or audio, trim the pieces you want, arrange them on a colourful multitrack timeline, play and record piano, guitar, bass, drums and more, record a voiceover, split a song into parts and export an MP3 or WAV. Dark wine look with bright clips, plus other color themes.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="theme-color" content="#24101b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Offcut">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="install" hidden><span>Keep Offcut on your home screen</span><button class="yes">Install</button><button class="no" aria-label="Not now">×</button></div>
+<header id="top">
+  <button id="songs" class="song" aria-label="Your songs"><span id="songname">Offcut</span><i data-i="down"></i></button>
+  <button id="undo" class="ic" aria-label="Undo"><i data-i="undo"></i></button>
+  <button id="redo" class="ic" aria-label="Redo"><i data-i="redo"></i></button>
+  <button id="look" class="ic" aria-label="Colors and settings"><i data-i="gear"></i></button>
+  <button id="export" class="cream">Export</button>
+</header>
+<section id="deck" aria-label="Position and tempo">
+  <canvas id="viz" aria-hidden="true"></canvas>
+  <output id="time">0:00.0</output>
+  <div class="tools">
+    <button id="tempo" class="chip" aria-label="Tempo"><b id="bpm">100</b> bpm</button>
+    <button id="snap" class="chip" aria-pressed="true"><i data-i="magnet"></i>Snap</button>
+    <button id="fit" class="chip" aria-label="Fit the whole song on screen"><i data-i="fit"></i></button>
+  </div>
+</section>
+<main id="stage">
+  <canvas id="tl" tabindex="0" role="application" aria-label="Timeline. Left and right arrows move the selected clip or the playhead."></canvas>
+  <div id="heads"></div>
+  <div id="empty" hidden>
+    <h1>Start with a sound</h1>
+    <button data-add="link"><i data-i="link"></i><span><b>Paste a link</b>YouTube, TikTok and more</span></button>
+    <button data-add="play"><i data-i="piano"></i><span><b>Play an instrument</b>Piano, guitar, drums and more</span></button>
+    <button data-add="file"><i data-i="film"></i><span><b>Open a file</b>Any video or audio</span></button>
+    <button data-add="mic"><i data-i="mic"></i><span><b>Record your voice</b>Talk, sing or hum</span></button>
+  </div>
+  <div id="count" aria-live="assertive"></div>
+</main>
+<div id="ctx"><p id="hint"></p><div id="clipbar" role="toolbar" aria-label="Clip tools"></div></div>
+<nav id="bar" aria-label="Transport">
+  <button id="add" class="tab"><i data-i="plus"></i>Add</button>
+  <button id="start" class="tab"><i data-i="start"></i>Start</button>
+  <button id="play" aria-label="Play"><i data-i="play"></i></button>
+  <button id="rec" class="tab"><i data-i="dot"></i><span>Record</span></button>
+  <button id="mix" class="tab"><i data-i="mix"></i>Mixer</button>
+</nav>
+<dialog id="sheet"><div class="grab"></div><div id="body"></div></dialog>
+<div id="toast" popover="manual" role="status"></div>
+<input id="file" type="file" accept="audio/*,video/*,.mp3,.wav,.m4a,.flac,.ogg,.aac,.mp4,.mov,.webm,.mkv" multiple hidden>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+const p = (d, x = '') => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${x} aria-hidden="true">${d}</svg>`;
+export const I = {
+  down: p('<path d="m6 9 6 6 6-6"/>'), undo: p('<path d="M8 5 4 9l4 4M4 9h10a6 6 0 0 1 0 12h-3"/>'), redo: p('<path d="m16 5 4 4-4 4M20 9H10a6 6 0 0 0 0 12h3"/>'),
+  magnet: p('<path d="M5 4v8a7 7 0 0 0 14 0V4h-4v8a3 3 0 0 1-6 0V4zM5 8h4M15 8h4"/>'), fit: p('<path d="M3 5v14M21 5v14M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3"/>'),
+  plus: p('<path d="M12 6v12M6 12h12"/>'), start: p('<path d="M6 5v14M19 6v12l-9-6z"/>'),
+  play: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 4.6c0-.9 1-1.4 1.700-.9l10 7.300a1.200 1.200 0 0 1 0 2l-10 7.300c-.7.500-1.700 0-1.700-.9z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5.500" y="4" width="4.500" height="16" rx="1.500"/><rect x="14" y="4" width="4.500" height="16" rx="1.500"/></svg>',
+  dot: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>', stop: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3"/></svg>',
+  mix: p('<path d="M6 4v7M6 17v3M12 4v3M12 13v7M18 4v9M18 19v1"/><circle cx="6" cy="14" r="2.500"/><circle cx="12" cy="10" r="2.500"/><circle cx="18" cy="16" r="2.500"/>'),
+  link: p('<path d="M10 14a4 4 0 0 0 5.700 0l3.500-3.500a4 4 0 0 0-5.700-5.700L12 6.300M14 10a4 4 0 0 0-5.700 0l-3.500 3.500a4 4 0 0 0 5.700 5.700L12 17.700"/>'),
+  film: p('<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/>'), mic: p('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'),
+  split: p('<path d="M12 3v18M8 8l-4 4 4 4M16 8l4 4-4 4"/>'), stems: p('<path d="M3 12h5M8 12c4 0 4-7 8-7h5M8 12h13M8 12c4 0 4 7 8 7h5"/>'),
+  tune: p('<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.500"/><circle cx="8" cy="16" r="2.500"/>'), copy: p('<rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2"/>'),
+  trash: p('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>'),
+  grid: p('<path d="M4 6h7M13 12h7M6 18h9"/><path d="M4 3v18" opacity=".4"/>'), gear: p('<path d="M12 3a9 9 0 1 0 0 18c1.500 0 2-1 2-2 0-1.500-1-1.700-1-3s1-2 2.500-2H18c2 0 3-1.300 3-3 0-4.500-4-8-9-8z"/><circle cx="7.500" cy="11" r="1"/><circle cx="11" cy="7.500" r="1"/><circle cx="15.500" cy="8.500" r="1"/>'), phone: p('<rect x="7" y="2.500" width="10" height="19" rx="2.500"/><path d="M12 7v7M9 11.500l3 3 3-3"/>'), share: p('<path d="M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2"/>'),
+  bow: p('<path d="M5 19 19 5M8 20l12-12M4 16l4 4"/>'), horn: p('<path d="M3 10h9c4 0 6-2 9-4v12c-3-2-5-4-9-4H7a2 2 0 0 1 0-4M9 10V7M12 10V7M15 9.500V6.500"/>'),
+  vocals: p('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'), drums: p('<ellipse cx="12" cy="10" rx="8" ry="3.500"/><path d="M4 10v7c0 2 3.600 3.500 8 3.500s8-1.500 8-3.500v-7M5 2l5 6M19 2l-5 6"/>'),
+  bass: p('<path d="M3 9c2-5 4-5 6 0s4 11 6 6 4-5 6 0"/>'), guitar: p('<path d="m20 4-8 8M18 2l4 4M12.500 11.500c-2-2-4.500-1-5 1-.3 1.300-1 1.500-2 1.700-2.500.500-3.500 3.500-1.500 5.500s5 1 5.500-1.500c.2-1 .4-1.700 1.700-2 2-.5 3-3 1.300-4.700z"/>'),
+  piano: p('<rect x="3" y="4" width="18" height="16" rx="2.500"/><path d="M9 20v-6M15 20v-6M7.500 4v10h3V4M13.500 4v10h3V4"/>'), other: p('<path d="M9 18V6l11-2v12"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>'),
+};

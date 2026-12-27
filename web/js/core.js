@@ -1,0 +1,316 @@
+// Song data, undo history, the audio engine and saving. No page elements in here.
+
+import { COLORS, WINE } from './theme.js';
+export { COLORS };
+export const colorOf = t => COLORS[t.ci % 8];
+export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+export const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+export const bus = new EventTarget();
+export const emit = (name, detail) => bus.dispatchEvent(new CustomEvent(name, { detail }));
+export const on = (name, fn) => bus.addEventListener(name, e => fn(e.detail));
+
+// ---------- Song ----------
+export const buffers = new Map(); // id -> AudioBuffer
+const peakCache = new Map();
+export const PEAK_RATE = 200; // peaks per second
+
+export const S = { song: blankSong(), selected: null, undo: [], redo: [] };
+
+export function blankSong(name = 'Untitled song') {
+  return { id: uid(), name, bpm: 100, tracks: [], clips: [], touched: Date.now() };
+}
+export function makeTrack(name, props = {}) {
+  const used = S.song.tracks.map(t => t.ci), free = COLORS.findIndex((_, i) => !used.includes(i)), ci = free < 0 ? S.song.tracks.length % 8 : free;
+  return { id: uid(), name, ci, vol: 0.85, pan: 0, mute: false, solo: false,
+    fx: { reverb: 0, echo: 0, low: 0, mid: 0, high: 0 }, ...props };
+}
+export function makeClip(track, buf, props = {}) {
+  return { id: uid(), track, buf, name: 'Clip', start: 0, off: 0, dur: buffers.get(buf).duration,
+    gain: 1, fadeIn: 0, fadeOut: 0, rate: 1, muted: false, ...props };
+}
+export function addBuffer(b) { const id = uid(); buffers.set(id, b); store.saveBuffer(id, b); return id; }
+export const clipById = id => S.song.clips.find(c => c.id === id);
+export const trackById = id => S.song.tracks.find(t => t.id === id);
+export const songEnd = () => S.song.clips.reduce((m, c) => Math.max(m, c.start + c.dur), 0);
+
+// Every edit goes through edit(), so undo always works.
+export function snapshot() { return JSON.stringify(S.song); }
+export function pushUndo(before) {
+  if (before === snapshot()) return;
+  S.undo.push(before); if (S.undo.length > 80) S.undo.shift();
+  S.redo = []; changed();
+}
+export function edit(fn) { const before = snapshot(); const r = fn(S.song); pushUndo(before); return r; }
+export function changed() {
+  S.song.touched = Date.now();
+  if (S.selected && !clipById(S.selected)) S.selected = null;
+  engine.sync(); store.saveSoon(); emit('change');
+}
+function travel(from, to) {
+  if (!from.length) return false;
+  to.push(snapshot()); S.song = JSON.parse(from.pop()); changed(); return true;
+}
+export const undo = () => travel(S.undo, S.redo);
+export const redo = () => travel(S.redo, S.undo);
+
+export function peaksOf(id) {
+  if (peakCache.has(id)) return peakCache.get(id);
+  const b = buffers.get(id); if (!b) return null;
+  const p = computePeaks(b); peakCache.set(id, p); return p;
+}
+export function computePeaks(b) {
+  const step = b.sampleRate / PEAK_RATE, n = Math.ceil(b.length / step), out = new Float32Array(n);
+  for (let c = 0; c < Math.min(2, b.numberOfChannels); c++) {
+    const d = b.getChannelData(c);
+    for (let i = 0; i < n; i++) {
+      let m = out[i]; const e = Math.min(d.length, (i + 1) * step | 0);
+      for (let j = i * step | 0; j < e; j += 2) { const v = Math.abs(d[j]); if (v > m) m = v; }
+      out[i] = m;
+    }
+  }
+  return out;
+}
+
+// ---------- Engine ----------
+function impulse(ctx, secs = 2.2) {
+  const n = ctx.sampleRate * secs | 0, b = ctx.createBuffer(2, n, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) {
+    const d = b.getChannelData(c);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 3;
+  }
+  return b;
+}
+function buildMaster(ctx) {
+  const input = ctx.createGain(), limit = ctx.createDynamicsCompressor(), reverb = ctx.createConvolver(), wet = ctx.createGain();
+  limit.threshold.value = -3; limit.knee.value = 3; limit.ratio.value = 16; limit.attack.value = 0.002; limit.release.value = 0.12;
+  reverb.buffer = impulse(ctx); wet.gain.value = 0.9;
+  reverb.connect(wet).connect(input); input.connect(limit);
+  return { input, limit, reverb };
+}
+function buildStrip(ctx, master) {
+  const input = ctx.createGain(), low = ctx.createBiquadFilter(), mid = ctx.createBiquadFilter(), high = ctx.createBiquadFilter();
+  low.type = 'lowshelf'; low.frequency.value = 180; mid.type = 'peaking'; mid.frequency.value = 1200; mid.Q.value = 0.8;
+  high.type = 'highshelf'; high.frequency.value = 4500;
+  const vol = ctx.createGain(), pan = ctx.createStereoPanner(), send = ctx.createGain();
+  const echo = ctx.createDelay(2), echoSend = ctx.createGain(), feed = ctx.createGain();
+  input.connect(low).connect(mid).connect(high).connect(vol).connect(pan).connect(master.input);
+  pan.connect(send).connect(master.reverb);
+  pan.connect(echoSend).connect(echo).connect(master.input); echo.connect(feed).connect(echo); feed.gain.value = 0.38;
+  return { input, low, mid, high, vol, pan, send, echo, echoSend };
+}
+function applyStrip(n, t, song, ctx, instant) {
+  const anySolo = song.tracks.some(x => x.solo), heard = !t.mute && (!anySolo || t.solo);
+  const set = (p, v) => instant ? (p.value = v) : p.setTargetAtTime(v, ctx.currentTime, 0.02);
+  set(n.vol.gain, heard ? t.vol ** 1.6 * 1.3 : 0); set(n.pan.pan, t.pan);
+  set(n.low.gain, t.fx.low); set(n.mid.gain, t.fx.mid); set(n.high.gain, t.fx.high);
+  set(n.send.gain, t.fx.reverb); set(n.echoSend.gain, t.fx.echo * 0.7); set(n.echo.delayTime, Math.min(1.9, 45 / song.bpm));
+}
+export function envelope(c, x) {
+  let v = 1;
+  if (c.fadeIn > 0) v = Math.min(v, x / c.fadeIn);
+  if (c.fadeOut > 0) v = Math.min(v, (c.dur - x) / c.fadeOut);
+  return clamp(v, 0, 1);
+}
+// Plays clip c so that song time `from` lands at context time `at`.
+function scheduleClip(ctx, c, dest, at, from) {
+  const buf = buffers.get(c.buf);
+  if (!buf || c.muted || c.start + c.dur <= from + 0.002) return null;
+  const into = Math.max(0, from - c.start), when = at + Math.max(0, c.start - from), left = c.dur - into;
+  const src = ctx.createBufferSource(), g = ctx.createGain();
+  src.buffer = buf; src.playbackRate.value = c.rate;
+  const e = { dur: c.dur, fadeIn: Math.max(c.fadeIn, 0.004), fadeOut: Math.max(c.fadeOut, 0.004) }, p = g.gain;
+  p.setValueAtTime(envelope(e, into) * c.gain, when);
+  if (into < e.fadeIn) p.linearRampToValueAtTime(c.gain, when + e.fadeIn - into);
+  const out = c.dur - e.fadeOut;
+  if (into < out) p.setValueAtTime(c.gain, when + Math.max(out, e.fadeIn) - into);
+  p.linearRampToValueAtTime(0, when + left);
+  src.connect(g).connect(dest); src.start(when, c.off + into * c.rate, left * c.rate);
+  return src;
+}
+
+export const engine = {
+  ctx: null, playing: false, pos: 0, metro: false, strips: new Map(), live: [], base: 0, from: 0, nextBeat: 0, rec: null, perf: false,
+  ready() {
+    if (!this.ctx) {
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {} // sound even with the iPhone silent switch on
+      const ctx = this.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+      this.master = buildMaster(ctx); this.out = ctx.createAnalyser(); this.out.fftSize = 2048; this.out.smoothingTimeConstant = 0.78;
+      this.master.limit.connect(this.out).connect(ctx.destination);
+    }
+    if (this.ctx.state !== 'running') this.ctx.resume();
+    return this.ctx;
+  },
+  strip(t) {
+    let n = this.strips.get(t.id);
+    if (!n) {
+      n = buildStrip(this.ctx, this.master); n.meter = this.ctx.createAnalyser(); n.meter.fftSize = 512; n.pan.connect(n.meter);
+      applyStrip(n, t, S.song, this.ctx, true); this.strips.set(t.id, n);
+    }
+    return n;
+  },
+  applyMix() { if (this.ctx) for (const t of S.song.tracks) applyStrip(this.strip(t), t, S.song, this.ctx); },
+  now() { return this.playing ? Math.max(this.from, this.from + this.ctx.currentTime - this.base) : this.pos; },
+  sync() { // after an edit: refresh mixer and, if playing, what's scheduled
+    if (!this.ctx) return;
+    for (const [id, n] of this.strips) if (!trackById(id)) { n.pan.disconnect(); n.input.disconnect(); this.strips.delete(id); }
+    this.applyMix();
+    if (this.playing && !this.rec) { clearTimeout(this.resync); this.resync = setTimeout(() => this.playing && !this.rec && this.play(this.now()), 40); }
+  },
+  silence() { for (const s of this.live) { try { s.stop(); } catch {} } this.live = []; },
+  play(from = this.pos, delay = 0.06) {
+    const ctx = this.ready(); this.silence(); this.applyMix();
+    this.base = ctx.currentTime + delay; this.from = this.pos = from; this.playing = true;
+    for (const c of S.song.clips) {
+      const t = trackById(c.track), s = t && scheduleClip(ctx, c, this.strip(t).input, this.base, from);
+      if (s) this.live.push(s);
+    }
+    this.nextBeat = Math.ceil(from / (60 / S.song.bpm) - 1e-6);
+    emit('transport');
+  },
+  pause() { if (!this.playing) return; this.pos = this.now(); this.playing = false; this.silence(); emit('transport'); },
+  seek(t) { t = Math.max(0, t); if (this.playing && !this.rec) this.play(t); else if (!this.rec) this.pos = t; emit('seek'); },
+  click(when, strong) {
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.frequency.value = strong ? 1650 : 1100; g.gain.setValueAtTime(0.35, when); g.gain.exponentialRampToValueAtTime(0.001, when + 0.05);
+    o.connect(g).connect(this.ctx.destination); o.start(when); o.stop(when + 0.06); this.live.push(o);
+  },
+  tick() { // called every frame
+    if (!this.playing) return;
+    const spb = 60 / S.song.bpm, t = this.now();
+    while (this.nextBeat * spb < t + 0.25) {
+      if (this.metro) this.click(Math.max(this.ctx.currentTime, this.base + this.nextBeat * spb - this.from), this.nextBeat % 4 === 0);
+      this.nextBeat++;
+    }
+    if (!this.rec && !this.perf && t > songEnd() + 0.05 && songEnd() > 0) { this.pause(); this.pos = 0; emit('seek'); emit('ended'); }
+  },
+  level(id) {
+    const a = id ? this.strips.get(id)?.meter : this.out; if (!a || !this.playing) return 0;
+    const d = this.tmp ||= new Float32Array(2048), n = a.fftSize; a.getFloatTimeDomainData(d.length === n ? d : d.subarray(0, n));
+    let m = 0; for (let i = 0; i < n; i += 2) m = Math.max(m, Math.abs(d[i])); return Math.min(1, m);
+  },
+
+  // ----- Recording -----
+  async openMic() {
+    const ctx = this.ready();
+    if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('mic'), { name: 'Insecure' });
+    try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch {}
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    if (!this.workletReady) { await ctx.audioWorklet.addModule('js/recorder-worklet.js'); this.workletReady = true; }
+    await ctx.resume();
+    return stream;
+  },
+  startRecording(stream, countIn) {
+    const ctx = this.ctx, src = ctx.createMediaStreamSource(stream), node = new AudioWorkletNode(ctx, 'recorder', { numberOfOutputs: 1 });
+    const mute = ctx.createGain(); mute.gain.value = 0; src.connect(node).connect(mute).connect(ctx.destination);
+    const spb = 60 / S.song.bpm, wait = countIn ? spb * 4 : 0, at = this.pos;
+    const rec = this.rec = { chunks: [], first: null, at, peaks: [], level: 0, src, node, stream, begin: 0 };
+    node.port.onmessage = ({ data }) => {
+      if (rec.first === null) rec.first = data.time;
+      rec.chunks.push(data.samples);
+      let m = 0; for (let i = 0; i < data.samples.length; i += 2) m = Math.max(m, Math.abs(data.samples[i]));
+      rec.level = m; if (data.time >= rec.begin) rec.peaks.push(m);
+    };
+    this.play(at, wait + 0.12); rec.begin = this.base; rec.chunkSecs = 1024 / ctx.sampleRate;
+    if (countIn) for (let i = 0; i < 4; i++) this.click(this.base - wait + i * spb, i === 0);
+    emit('transport'); return rec;
+  },
+  stopRecording() {
+    const rec = this.rec, ctx = this.ctx; if (!rec) return null;
+    const end = ctx.currentTime; this.pause(); this.rec = null;
+    rec.node.port.onmessage = null; rec.src.disconnect(); rec.node.disconnect(); rec.stream.getTracks().forEach(t => t.stop());
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+    emit('transport');
+    if (rec.first === null || end <= rec.begin + 0.1) return null;
+    // Shift by the round trip through speaker and mic so the take lines up with the song.
+    const inLat = rec.stream.getAudioTracks()[0]?.getSettings?.().latency || 0.01;
+    const lag = (ctx.baseLatency || 0) + (ctx.outputLatency || 0) + inLat;
+    const all = new Float32Array(rec.chunks.reduce((n, c) => n + c.length, 0)); let o = 0;
+    for (const c of rec.chunks) { all.set(c, o); o += c.length; }
+    const cut = clamp(Math.round((rec.begin + lag - rec.first) * ctx.sampleRate), 0, all.length), len = all.length - cut;
+    if (len < ctx.sampleRate * 0.1) return null;
+    const b = ctx.createBuffer(1, len, ctx.sampleRate); b.copyToChannel(all.subarray(cut), 0);
+    this.pos = rec.at; emit('seek');
+    return { buffer: b, at: rec.at };
+  },
+};
+
+export async function decode(arrayBuffer) {
+  const ctx = engine.ctx || new OfflineAudioContext(2, 1, 44100);
+  return new Promise((ok, no) => { const p = ctx.decodeAudioData(arrayBuffer, ok, no); p?.catch?.(no); });
+}
+export async function renderSong(song = S.song, onProgress) {
+  const end = song.clips.reduce((m, c) => c.muted ? m : Math.max(m, c.start + c.dur), 0);
+  const wet = song.tracks.some(t => t.fx.reverb || t.fx.echo), rate = 44100, ctx = new OfflineAudioContext(2, Math.ceil((end + (wet ? 2.5 : 0.1)) * rate), rate);
+  const master = buildMaster(ctx); master.limit.connect(ctx.destination);
+  for (const t of song.tracks) {
+    const n = buildStrip(ctx, master); applyStrip(n, t, song, ctx, true);
+    for (const c of song.clips) if (c.track === t.id) scheduleClip(ctx, c, n.input, 0, 0);
+  }
+  const iv = onProgress && setInterval(() => onProgress(ctx.currentTime / (ctx.length / rate)), 100);
+  try { return await ctx.startRendering(); } finally { clearInterval(iv); }
+}
+// The sound of one clip by itself (its slice of the source, no fades), for the stem splitter.
+export function sliceBuffer(b, off, secs) {
+  const a = Math.round(off * b.sampleRate), n = Math.max(1, Math.min(b.length - a, Math.round(secs * b.sampleRate)));
+  const out = new AudioBuffer({ length: n, numberOfChannels: Math.min(2, b.numberOfChannels), sampleRate: b.sampleRate });
+  for (let c = 0; c < out.numberOfChannels; c++) out.copyToChannel(b.getChannelData(c).subarray(a, a + n), c);
+  return out;
+}
+export function toWav(b) {
+  const ch = Math.min(2, b.numberOfChannels), n = b.length, buf = new ArrayBuffer(44 + n * ch * 2), v = new DataView(buf);
+  const str = (o, s) => [...s].forEach((x, i) => v.setUint8(o + i, x.charCodeAt(0)));
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * ch * 2, true); str(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+  v.setUint16(22, ch, true); v.setUint32(24, b.sampleRate, true); v.setUint32(28, b.sampleRate * ch * 2, true);
+  v.setUint16(32, ch * 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * ch * 2, true);
+  const out = new Int16Array(buf, 44);
+  for (let c = 0; c < ch; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) out[i * ch + c] = clamp(d[i], -1, 1) * 32767; }
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+// ---------- Saving (this device only) ----------
+let dbp;
+const idb = () => dbp ||= new Promise((ok, no) => {
+  const r = indexedDB.open('offcut', 1);
+  r.onupgradeneeded = () => { r.result.createObjectStore('songs'); r.result.createObjectStore('buffers'); };
+  r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+});
+const op = async (name, mode, fn) => {
+  const db = await idb();
+  return new Promise((ok, no) => { const tx = db.transaction(name, mode), r = fn(tx.objectStore(name)); tx.oncomplete = () => ok(r?.result); tx.onerror = tx.onabort = () => no(tx.error); });
+};
+const failed = e => { console.warn('Saving failed', e); emit('savefail'); };
+export const store = {
+  timer: 0,
+  saveSoon() { clearTimeout(this.timer); this.timer = setTimeout(() => this.save(), 500); },
+  async save() {
+    clearTimeout(this.timer); const song = JSON.parse(snapshot());
+    if (!song.clips.length && !song.tracks.length) return;
+    try { await op('songs', 'readwrite', s => s.put(song, song.id)); localStorage.setItem('offcut-last', song.id); } catch (e) { failed(e); }
+  },
+  saveBuffer(id, b) {
+    const ch = []; for (let c = 0; c < b.numberOfChannels; c++) ch.push(b.getChannelData(c).slice());
+    return op('buffers', 'readwrite', s => s.put({ rate: b.sampleRate, ch }, id)).catch(failed);
+  },
+  async list() { try { return (await op('songs', 'readonly', s => s.getAll())).sort((a, b) => b.touched - a.touched); } catch { return []; } },
+  async open(id) {
+    const song = await op('songs', 'readonly', s => s.get(id)); if (!song) return false;
+    for (const b of new Set(song.clips.map(c => c.buf))) if (!buffers.has(b)) {
+      const r = await op('buffers', 'readonly', s => s.get(b)); if (!r) continue;
+      const ab = new AudioBuffer({ length: r.ch[0].length, numberOfChannels: r.ch.length, sampleRate: r.rate });
+      r.ch.forEach((d, i) => ab.copyToChannel(d, i)); buffers.set(b, ab);
+    }
+    song.clips = song.clips.filter(c => buffers.has(c.buf));
+    use(song); this.tidy(); return true;
+  },
+  async remove(id) { await op('songs', 'readwrite', s => s.delete(id)); if (localStorage.getItem('offcut-last') === id) localStorage.removeItem('offcut-last'); this.tidy(); },
+  async tidy() { // drop sounds no saved song or undo step uses
+    const keep = new Set([snapshot(), ...S.undo, ...S.redo].flatMap(j => JSON.parse(j).clips.map(c => c.buf)));
+    for (const s of await this.list()) s.clips.forEach(c => keep.add(c.buf));
+    try { for (const k of await op('buffers', 'readonly', s => s.getAllKeys())) if (!keep.has(k)) await op('buffers', 'readwrite', s => s.delete(k)); } catch {}
+    for (const k of buffers.keys()) if (!keep.has(k)) { buffers.delete(k); peakCache.delete(k); }
+  },
+};
+export function use(song) {
+  for (const t of song.tracks) if (t.ci === undefined) { t.ci = Math.max(0, WINE.indexOf(t.color)); delete t.color; } // songs from before themes
+  engine.pause(); S.song = song; S.undo = []; S.redo = []; S.selected = null; engine.pos = 0; engine.sync(); emit('change'); emit('opened'); emit('seek');
+}
