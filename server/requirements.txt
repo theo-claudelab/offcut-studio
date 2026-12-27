@@ -6,3 +6,4 @@ yt-dlp[default]
 demucs>=4.1
 torch
 torchaudio
+segno

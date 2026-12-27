@@ -4,11 +4,13 @@ A phone-first music studio in the browser. Bring in links, videos or audio, trim
 
 ## Start it
 
-You need Python 3.10+, [ffmpeg](https://ffmpeg.org), and [Deno](https://deno.com) (YouTube links need it). Then:
+On a Mac with [Homebrew](https://brew.sh), or on Linux, paste this into Terminal:
 
-    ./start.sh
+    curl -L https://github.com/theo-claudelab/offcut-studio/archive/refs/heads/main.tar.gz | tar xz && cd offcut-studio-main && ./start.sh
 
-On Windows, use WSL or Docker. The first run downloads about 3 GB; the first AI split also downloads its model.
+It checks for Python 3.10 to 3.13, ffmpeg, Deno and cloudflared, and offers to install what's missing through Homebrew. The first run needs several GB of space (most on Linux, up to 6 GB); the first AI split also downloads its model. Next time, just run `./start.sh` in that folder.
+
+On Windows, use WSL or Docker.
 
 **On your phone:** browsers only allow the microphone on secure (https) addresses. Install [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) and `start.sh` prints a private https address to open on your phone. Anyone who has that address can use your studio while it's running, so don't post it. Then use "Add to Home Screen" to install it like an app. On Android, Offcut then also appears in the Share menu of TikTok and YouTube.
 
