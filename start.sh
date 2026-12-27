@@ -8,6 +8,7 @@ command -v deno >/dev/null || command -v node >/dev/null || echo "Note: YouTube 
 .venv/bin/pip install -q -r server/requirements.txt
 .venv/bin/pip install -q -U "yt-dlp[default]" || true   # sites change often; keep this fresh
 PORT="${PORT:-8000}"
+export OFFCUT_APP="${OFFCUT_APP-https://offcut-studio-seven.vercel.app}"   # the hosted app that may use this server
 if command -v cloudflared >/dev/null; then
   echo "Look for the https://….trycloudflare.com address below and open it on your phone."
   cloudflared tunnel --url "http://127.0.0.1:$PORT" & trap 'kill $!' EXIT

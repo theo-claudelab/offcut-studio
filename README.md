@@ -12,7 +12,7 @@ On Windows, use WSL or Docker. The first run downloads about 3 GB; the first AI 
 
 **On your phone:** browsers only allow the microphone on secure (https) addresses. Install [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) and `start.sh` prints a private https address to open on your phone. Anyone who has that address can use your studio while it's running, so don't post it. Then use "Add to Home Screen" to install it like an app. On Android, Offcut then also appears in the Share menu of TikTok and YouTube.
 
-**Hosting the app itself:** the `web` folder can sit on any https static host, so the app is always on your phone even when your computer is off. Start the server with `OFFCUT_APP=https://your-app-address ./start.sh`, then paste the address it prints into the app (palette button, Studio server).
+**Hosting the app itself:** the `web` folder can sit on any https static host, so the app is always on your phone even when your computer is off. This one is at https://offcut-studio-seven.vercel.app and updates on every push to `main`. To give it links and AI splitting, run `./start.sh`, then paste the https address it prints into the app (palette button, Studio server). Hosting your own copy? Start with `OFFCUT_APP=https://your-app-address ./start.sh`.
 
 **Docker:** `docker build -t offcut . && docker run -p 8000:8000 offcut`
 
