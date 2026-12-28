@@ -33,6 +33,7 @@ function clean(raw, ids) {
   song.clips = list(raw.clips).filter(c => map.has(c.track) && ids.has(c.buf)).map(c => {
     const s = ids.get(c.buf), rate = num(c.rate, 1, 0.5, 2), off = num(c.off, 0, 0, Math.max(0, s.duration - 0.05)), dur = num(c.dur, s.duration, 0.05, Math.max(0.05, (s.duration - off) / rate)), p = c.part;
     const out = { id: uid(), track: map.get(c.track), buf: s.id, name: str(c.name, 'Clip'), start: num(c.start, 0, 0, 86400), off, dur, gain: num(c.gain, 1, 0, 2), fadeIn: num(c.fadeIn, 0, 0, dur / 2), fadeOut: num(c.fadeOut, 0, 0, dur / 2), rate, muted: !!c.muted };
+    if (c.keep === true) out.keep = true;
     if (p && inst(p.inst)) { const beats = clamp(Math.ceil(num(p.beats, 4, 4, 64) / 4) * 4, 4, 64); out.part = { inst: p.inst, bpm: num(p.bpm, song.bpm, 30, 300), beats, notes: list(p.notes).slice(0, 5000).map(n => ({ n: Math.round(num(n.n, 60, 0, 127)), t: num(n.t, 0, 0, beats), d: num(n.d, 0.25, 0.05, beats), v: num(n.v, 0.8, 0, 1) })) }; }
     return out;
   });

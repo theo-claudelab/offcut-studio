@@ -51,7 +51,7 @@ export function edit(fn) { const before = snapshot(); const r = fn(S.song); push
 export function changed() {
   S.song.touched = Date.now();
   for (const id of S.sel) if (!clipById(id)) S.sel.delete(id);
-  engine.sync(); store.saveSoon(); emit('change');
+  prepare(); engine.sync(); store.saveSoon(); emit('change');
 }
 function travel(from, to) {
   if (!from.length) return false;
@@ -120,19 +120,36 @@ export function envelope(c, x) {
   return clamp(v, 0, 1);
 }
 // Plays clip c so that song time `from` lands at context time `at`.
+// Clips set to keep their pitch play from a stretched copy of the part they use. Copies are made in the background and never saved.
+const copies = new Map(); let line = Promise.resolve(); // key -> { from, buffer, ready }
+export const keeps = c => !!c.keep && Math.abs(c.rate - 1) > 0.002 && buffers.has(c.buf);
+function regionOf(c) { const len = buffers.get(c.buf).duration, a = Math.max(0, Math.floor((c.off - 1) / 10) * 10), b = Math.min(len, Math.ceil((c.off + c.dur * c.rate + 1) / 10) * 10); return { a, b, key: [c.buf, c.rate, a, b].join() }; }
+function copyFor(c) {
+  const { a, b, key } = regionOf(c); if (copies.has(key)) return copies.get(key); const e = { from: a, buffer: null, dropped: false }, src = buffers.get(c.buf), rate = c.rate; copies.set(key, e);
+  e.ready = line = line.catch(() => {}).then(() => e.dropped ? null : new Promise((ok, no) => {
+    const part = sliceBuffer(src, a, b - a), ch = Array.from({ length: part.numberOfChannels }, (_, i) => part.getChannelData(i).slice()), w = new Worker('js/stretch-worker.js', { type: 'module' });
+    w.onerror = x => { w.terminate(); copies.delete(key); emit('stretch'); no(new Error(x.message || 'stretch')); };
+    w.onmessage = ({ data }) => { w.terminate(); const out = new AudioBuffer({ length: data[0].length, numberOfChannels: data.length, sampleRate: src.sampleRate }); data.forEach((d, i) => out.copyToChannel(d, i)); e.buffer = out; ok(); emit('stretch'); if (engine.playing) engine.sync(); };
+    w.postMessage({ ch, sr: src.sampleRate, rate }, ch.map(x => x.buffer));
+  })); e.ready.catch(() => {}); return e;
+}
+export const stretching = c => keeps(c) && !copyFor(c).buffer;
+function prepare() { // make the copies this song needs, let go of the rest
+  const need = new Set(); for (const c of S.song.clips) if (keeps(c)) { need.add(regionOf(c).key); copyFor(c); } for (const [k, e] of copies) if (!need.has(k)) { e.dropped = true; copies.delete(k); }
+}
 function scheduleClip(ctx, c, dest, at, from) {
   const buf = buffers.get(c.buf);
   if (!buf || c.muted || c.start + c.dur <= from + 0.002) return null;
   const into = Math.max(0, from - c.start), when = at + Math.max(0, c.start - from), left = c.dur - into;
   const src = ctx.createBufferSource(), g = ctx.createGain();
-  src.buffer = buf; src.playbackRate.value = c.rate;
+  const copy = keeps(c) ? copyFor(c) : null, flat = copy?.buffer; src.buffer = flat || buf; src.playbackRate.value = flat ? 1 : c.rate;
   const e = { dur: c.dur, fadeIn: Math.max(c.fadeIn, 0.004), fadeOut: Math.max(c.fadeOut, 0.004) }, p = g.gain;
   p.setValueAtTime(envelope(e, into) * c.gain, when);
   if (into < e.fadeIn) p.linearRampToValueAtTime(c.gain, when + e.fadeIn - into);
   const out = c.dur - e.fadeOut;
   if (into < out) p.setValueAtTime(c.gain, when + Math.max(out, e.fadeIn) - into);
   p.linearRampToValueAtTime(0, when + left);
-  src.connect(g).connect(dest); src.start(when, c.off + into * c.rate, left * c.rate);
+  src.connect(g).connect(dest); if (flat) src.start(when, (c.off - copy.from) / c.rate + into, left); else src.start(when, c.off + into * c.rate, left * c.rate);
   return src;
 }
 
@@ -248,6 +265,7 @@ export async function decode(arrayBuffer) {
 }
 export const loudEnd = song => song.clips.reduce((m, c) => c.muted ? m : Math.max(m, c.start + c.dur), 0);
 export async function renderSong(song = S.song, onProgress, { rate = 44100, from = 0, to = 0, limit = true } = {}) {
+  for (const c of song.clips) if (keeps(c) && !c.muted) { const e = copyFor(c); await e.ready; if (!e.buffer) await copyFor(c).ready; }
   const end = loudEnd(song), wet = song.tracks.some(t => t.fx.reverb || t.fx.echo), secs = to && to < end - 0.001 ? to - from : end - from + (wet ? 2.5 : 0.1);
   const ctx = new OfflineAudioContext(2, Math.max(1, Math.ceil(secs * rate)), rate), master = buildMaster(ctx); (limit ? master.limit : master.input).connect(ctx.destination);
   for (const t of song.tracks) {
@@ -319,5 +337,5 @@ export const store = {
 };
 export function use(song) {
   for (const t of song.tracks) if (t.ci === undefined) { t.ci = Math.max(0, WINE.indexOf(t.color)); delete t.color; } // songs from before themes
-  engine.pause(); S.song = song; S.undo = []; S.redo = []; S.selected = null; engine.pos = 0; engine.sync(); emit('change'); emit('opened'); emit('seek');
+  engine.pause(); S.song = song; S.undo = []; S.redo = []; S.selected = null; engine.pos = 0; prepare(); engine.sync(); emit('change'); emit('opened'); emit('seek');
 }

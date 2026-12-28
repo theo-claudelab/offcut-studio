@@ -1,4 +1,4 @@
-import { S, bus, on, emit, engine, store, edit, undo, redo, pushUndo, snapshot, changed, use, blankSong, makeTrack, makeClip, addBuffer, buffers, clipById, trackById, songEnd, picked, clamp, uid, computePeaks, colorOf, PEAK_RATE, decode, sliceBuffer, renderSong, toWav, COLORS } from './core.js';
+import { S, bus, on, emit, engine, store, edit, undo, redo, pushUndo, snapshot, changed, use, blankSong, makeTrack, makeClip, addBuffer, buffers, clipById, trackById, songEnd, picked, stretching, clamp, uid, computePeaks, colorOf, PEAK_RATE, decode, sliceBuffer, renderSong, toWav, COLORS } from './core.js';
 import { I } from './icons.js';
 import { initTimeline, frame, view, fit, pop, reveal, showTrack, scrollBy, redraw, zoomTo, fades, LANE, HEAD, RULER } from './timeline.js';
 import { openTrimmer, clock } from './trimmer.js';
@@ -163,6 +163,12 @@ const unpick = () => { view.many = false; S.selected = null; emit('select'); };
 const TOOLS = [['grid', 'Notes', 'notes'], ['split', 'Split', 'split'], ['stems', 'Stems', 'stems'], ['tune', 'Adjust', 'adjust'], ['copy', 'Copy', 'copy'], ['trash', 'Delete', 'del'], ['pick', 'Select', 'many']];
 $('#clipbar').innerHTML = TOOLS.map(([i, n, a]) => `<button data-a="${a}">${I[i]}${n}</button>`).join('');
 $('#clipbar').prepend(el('<b id="howmany" hidden></b>'));
+// The switch that lets speed change without the sound getting higher or lower.
+function keepSwitch(s, clips) {
+  const box = s.querySelector('#keep'), note = s.querySelector('#keepnote'), say = () => { note.textContent = clips().some(stretching) ? 'Getting the sound ready…' : box.checked ? 'Speed changes only how fast it plays.' : 'Faster sounds higher and slower sounds lower.'; };
+  box.onchange = () => { edit(() => { for (const c of clips()) if (box.checked) c.keep = true; else delete c.keep; }); say(); }; heard = () => box.isConnected && say(); say();
+}
+let heard = null; on('stretch', () => heard?.()); on('change', () => heard?.());
 const act = {
   notes() { openEditor(playUI, S.selected); },
   split() {
@@ -180,17 +186,19 @@ const act = {
   many() { if (view.many) return unpick(); view.many = true; status(); toast('Tap more clips to select them, then drag any of them.'); },
   adjustAll() {
     const cs = picked(), f = cs[0], longest = Math.min(10, Math.max(...cs.map(c => c.dur)) / 2).toFixed(2), off = cs.every(c => c.muted);
-    const s = sheet(`<h2>Adjust ${several(cs.length)}</h2>${slider('gain', 'Volume', 0, 2, 0.01, f.gain, pct(f.gain))}${slider('fadeIn', 'Fade in', 0, longest, 0.05, f.fadeIn, secs(f.fadeIn))}${slider('fadeOut', 'Fade out', 0, longest, 0.05, f.fadeOut, secs(f.fadeOut))}<p>Moving a slider sets the same value on every selected clip.</p><button class="soft" id="off">${off ? 'Turn clips on' : 'Turn clips off'}</button>`);
+    const s = sheet(`<h2>Adjust ${several(cs.length)}</h2>${slider('gain', 'Volume', 0, 2, 0.01, f.gain, pct(f.gain))}${slider('fadeIn', 'Fade in', 0, longest, 0.05, f.fadeIn, secs(f.fadeIn))}${slider('fadeOut', 'Fade out', 0, longest, 0.05, f.fadeOut, secs(f.fadeOut))}<p>Moving a slider sets the same value on every selected clip.</p><label class="opt"><span>Keep the pitch<small id="keepnote"></small></span><input type="checkbox" class="sw" role="switch" id="keep" ${cs.every(c => c.keep) ? 'checked' : ''}></label><button class="soft" id="off">${off ? 'Turn clips on' : 'Turn clips off'}</button>`);
     bindSliders(s, (k, v) => { for (const c of picked()) c[k] = k === 'gain' ? v : Math.min(v, c.dur / 2); }, (k, v) => k === 'gain' ? pct(v) : secs(v));
+    keepSwitch(s, picked);
     s.querySelector('#off').onclick = () => { edit(() => { for (const c of picked()) c.muted = !off; }); closeSheet(); };
   },
   adjust() {
     if (S.sel.size > 1) return act.adjustAll();
     const c = sel(), s = sheet(`<h2>Adjust clip</h2><input type="text" id="cname" maxlength="60" aria-label="Clip name">
       ${slider('gain', 'Volume', 0, 2, 0.01, c.gain, pct(c.gain))}${slider('fadeIn', 'Fade in', 0, Math.min(10, c.dur / 2).toFixed(2), 0.05, c.fadeIn, secs(c.fadeIn))}${slider('fadeOut', 'Fade out', 0, Math.min(10, c.dur / 2).toFixed(2), 0.05, c.fadeOut, secs(c.fadeOut))}${slider('rate', 'Speed', 0.5, 2, 0.01, c.rate, c.rate.toFixed(2) + '×')}
-      <p>Speed also shifts the pitch, like a record player.</p><div class="row"><button class="soft grow" id="rev">Play backwards</button><button class="soft grow ${c.muted ? 'on' : ''}" id="off">${c.muted ? 'Turn clip on' : 'Turn clip off'}</button></div>`);
+      <label class="opt"><span>Keep the pitch<small id="keepnote"></small></span><input type="checkbox" class="sw" role="switch" id="keep" ${c.keep ? 'checked' : ''}></label><div class="row"><button class="soft grow" id="rev">Play backwards</button><button class="soft grow ${c.muted ? 'on' : ''}" id="off">${c.muted ? 'Turn clip on' : 'Turn clip off'}</button></div>`);
     const live = () => clipById(c.id); s.querySelector('#cname').value = c.name; s.querySelector('#cname').onchange = e => edit(() => { live().name = e.target.value.trim() || 'Clip'; });
     bindSliders(s, (k, v) => { const c = live(); if (!c) return; if (k === 'rate') { c.dur = c.dur * c.rate / v; c.rate = v; fades(c); } else c[k] = v; }, (k, v) => k === 'gain' ? pct(v) : k === 'rate' ? v.toFixed(2) + '×' : secs(v));
+    keepSwitch(s, () => [live()].filter(Boolean));
     s.querySelector('#rev').onclick = () => { const c = live(), b = buffers.get(c.buf), r = new AudioBuffer({ length: b.length, numberOfChannels: b.numberOfChannels, sampleRate: b.sampleRate }); for (let i = 0; i < b.numberOfChannels; i++) r.copyToChannel(b.getChannelData(i).slice().reverse(), i); const id = addBuffer(r); edit(() => { c.off = Math.max(0, b.duration - c.off - c.dur * c.rate); c.buf = id; delete c.part; [c.fadeIn, c.fadeOut] = [c.fadeOut, c.fadeIn]; }); pop([c.id]); closeSheet(); };
     s.querySelector('#off').onclick = () => { edit(() => { live().muted = !live().muted; }); closeSheet(); };
   },
