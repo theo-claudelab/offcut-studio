@@ -6,6 +6,7 @@ const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y
 export const COLORS = ['#ff7a59', '#ffd166', '#ff9ecb', '#7fd1f7', '#8be0b4', '#c9b6ff', '#ffb347', '#f4ede4'];
 export const WINE = [...COLORS];
 export const THEMES = [
+  { id: 'graphite', name: 'Graphite', bg: '#1a1b1e', low: '#111214', up: '#25272b', up2: '#373a40', ink: '#eceae6', dim: '#a8a9ae', accent: '#e8734f', hi: '#d8b465', clips: ['#e07f60', '#d8b465', '#cc8fb0', '#6fabd0', '#7dba97', '#a497d6', '#d3965a', '#b9b6ae'] },
   { id: 'wine', name: 'Wine', bg: '#24101b', low: '#1a0a13', up: '#371a2a', up2: '#4d273c', ink: '#fff1e6', dim: '#cfaeb8', accent: '#ff6a4d', hi: '#ffd166', clips: WINE },
   { id: 'reef', name: 'Reef', bg: '#07303b', accent: '#ff8a5c', hi: '#7df0d4', clips: ['#ff8a5c', '#7df0d4', '#ffe08a', '#5cc8f2', '#ffb3c7', '#a5e887', '#b9c4ff', '#e8f6f2'] },
   { id: 'forest', name: 'Forest', bg: '#14291b', accent: '#f4b13e', hi: '#c5e86c', clips: ['#f4b13e', '#c5e86c', '#f08a5d', '#8fd6b5', '#f5dfa0', '#7fc4d8', '#e7a3b5', '#eef0dc'] },
@@ -16,7 +17,7 @@ export const THEMES = [
 ];
 export const C = {}; // what the canvases draw with
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
-export const pick = read('offcut-theme', { id: 'wine', bg: '#1d2b53', accent: '#ff9a3c' });
+export const pick = read('offcut-theme', { id: 'graphite', bg: '#1d2b53', accent: '#ff9a3c' });
 export const chosen = () => THEMES.find(t => t.id === pick.id) || { id: 'own', bg: pick.bg, accent: pick.accent, hi: contrast(pick.accent, '#ffd166') > 1.35 ? '#ffd166' : '#8be0b4', clips: [pick.accent, ...WINE.filter(c => contrast(c, pick.accent) > 1.05 || c !== pick.accent)].slice(0, 8).map((c, i) => i ? c : lum(c) < 0.18 ? mix(c, '#ffffff', 0.45) : c) };
 export function palette(t) {
   const dark = contrast(t.bg, '#ffffff') > contrast(t.bg, '#1c1016'), ink = t.ink || (dark ? mix('#ffffff', t.bg, 0.05) : mix('#1c1016', t.bg, 0.05)), best = c => contrast(c, '#1f0f17') >= contrast(c, '#ffffff') ? '#1f0f17' : '#ffffff';

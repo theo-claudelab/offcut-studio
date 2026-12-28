@@ -53,7 +53,7 @@ def linked(request: Request) -> bool:
 async def guard(request: Request, call_next):
     p = request.url.path
     if p.startswith("/api/") and p not in ("/api/health", "/api/link") and not linked(request):
-        return JSONResponse({"error": "Your studio server needs its code again. Tap the palette button, then Link a server."}, 401)
+        return JSONResponse({"error": "Your studio server needs its code again. Open Settings, then Server."}, 401)
     return await call_next(request)
 
 

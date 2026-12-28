@@ -20,9 +20,9 @@ export function openTrimmer(src, { sheet, el, toast, onAdd, back }) {
   const sizer = new ResizeObserver(size); sizer.observe(cv);
   function draw() {
     if (!W) return; g.clearRect(0, 0, W, H); const pk = src.peaks, pr = src.peakRate, per = (v1 - v0) / (W - 28) * pr;
-    parts.forEach((p, i) => { g.globalAlpha = i === on ? 1 : 0.55; g.fillStyle = COLORS[i % COLORS.length]; g.beginPath(); g.roundRect(X(p.a), 6, Math.max(2, X(p.b) - X(p.a)), H - 12, 10); g.fill(); }); g.globalAlpha = 1;
-    for (let x = 14; x < W - 14; x += 3) { const i = (v0 + (x - 14) / (W - 28) * (v1 - v0)) * pr, n = Math.max(1, per * 3), st = Math.max(1, n / 16); let v = 0; for (let j = 0; j < n; j += st) v = Math.max(v, pk[i + j | 0] || 0); const t = i / pr, inside = parts.some(p => t >= p.a && t <= p.b), h = Math.max(1, v ** 0.62 * (H * 0.38)); g.fillStyle = inside ? C.on : C.dim; g.fillRect(x, H / 2 - h, 2, h * 2); }
-    const p = P(); for (const [t, d] of [[p.a, -1], [p.b, 1]]) { const x = X(t); if (x < 0 || x > W) continue; g.fillStyle = C.ink; g.beginPath(); g.roundRect(d < 0 ? x - 12 : x, 6, 12, H - 12, d < 0 ? [10, 0, 0, 10] : [0, 10, 10, 0]); g.fill(); g.fillStyle = C.bg; g.fillRect(x + d * 6 - 1, H / 2 - 9, 2, 18); }
+    parts.forEach((p, i) => { g.globalAlpha = i === on ? 1 : 0.55; g.fillStyle = COLORS[i % COLORS.length]; g.beginPath(); g.roundRect(X(p.a), 6, Math.max(2, X(p.b) - X(p.a)), H - 12, 4); g.fill(); }); g.globalAlpha = 1;
+    for (let x = 14; x < W - 14; x += 1) { const i = (v0 + (x - 14) / (W - 28) * (v1 - v0)) * pr, n = Math.max(1, per), st = Math.max(1, n / 16); let v = 0; for (let j = 0; j < n; j += st) v = Math.max(v, pk[i + j | 0] || 0); const t = i / pr, inside = parts.some(p => t >= p.a && t <= p.b), h = Math.max(1, v ** 0.62 * (H * 0.38)); g.fillStyle = inside ? C.on : C.dim; g.fillRect(x, H / 2 - h, 1, h * 2); }
+    const p = P(); for (const [t, d] of [[p.a, -1], [p.b, 1]]) { const x = X(t); if (x < 0 || x > W) continue; g.fillStyle = C.ink; g.beginPath(); g.roundRect(d < 0 ? x - 12 : x, 6, 12, H - 12, d < 0 ? [4, 0, 0, 4] : [0, 4, 4, 0]); g.fill(); g.fillStyle = C.bg; g.fillRect(x + d * 6 - 1, H / 2 - 9, 2, 18); }
     g.fillStyle = C.accent; const c = X(m.currentTime || 0); g.fillRect(c - 1, 0, 3, H);
   }
   function ui() {

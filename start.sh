@@ -69,7 +69,7 @@ if [ -n "$URL" ]; then
   first="${OFFCUT_APP%%,*}"; link="$URL"; [ -z "$first" ] || link="$first/#server=$URL"
   .venv/bin/python -c 'import segno, sys; segno.make(sys.argv[1]).terminal(compact=True)' "$link" || true
   echo "  Scan this with your phone to open Offcut, then type the code."
-  echo "  Or in Offcut: palette button, Link a server."; echo
+  echo "  Or in Offcut: Settings, Server."; echo
   echo "  Address:  $URL"
 else
   echo "  Address:  http://localhost:$PORT  (this computer only)"

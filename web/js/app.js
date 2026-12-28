@@ -1,21 +1,22 @@
 import { S, bus, on, emit, engine, store, edit, undo, redo, pushUndo, snapshot, changed, use, blankSong, makeTrack, makeClip, addBuffer, buffers, clipById, trackById, songEnd, clamp, uid, computePeaks, colorOf, PEAK_RATE, decode, sliceBuffer, renderSong, toWav, COLORS } from './core.js';
 import { I } from './icons.js';
-import { initTimeline, frame, view, fit, pop, reveal, showTrack, redraw, zoomTo, fades, LANE } from './timeline.js';
+import { initTimeline, frame, view, fit, pop, reveal, showTrack, redraw, zoomTo, fades, LANE, HEAD, RULER } from './timeline.js';
 import { openTrimmer, clock } from './trimmer.js';
 import { server, checkServer, importLink, importUpload, cutRemote, aiStems, quickStems, UserError } from './api.js';
 import { loadDemo } from './demo.js';
-import { THEMES, pick, applyTheme, palette, chosen } from './theme.js';
+import { C, applyTheme } from './theme.js';
 import { openPlayer, openEditor } from './player.js';
 import { renderPart, instOf, files } from './instruments.js';
 import { home, linkServer, unlinkServer } from './api.js';
+import { set, put, calm, watch, ui as scale } from './settings.js';
+import { setup, projectsPage, exportPage, settingsPage, saveProjectFile, openProjectFile, GRIDS } from './pages.js';
+import { isProject } from './project.js';
 
 const $ = q => document.querySelector(q), $$ = q => [...document.querySelectorAll(q)];
 const el = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
 const icons = root => root.querySelectorAll('[data-i]').forEach(i => { i.innerHTML = I[i.dataset.i]; });
 icons(document);
-const calm = matchMedia('(prefers-reduced-motion:reduce)');
 const inClaude = !!window.claude?.use;
-let countIn = true;
 const touch = matchMedia('(pointer:coarse)').matches;
 
 // ---------- Toast and bottom sheet ----------
@@ -45,7 +46,7 @@ function working(title, note, onStop) {
   s.querySelector('h2').textContent = title; s.querySelector('p').textContent = note; s.querySelector('button').onclick = () => { closeSheet(); onStop?.(); };
   let raf = 0, p = 0, shown = 0; const cv = s.querySelector('canvas'), g = cv.getContext('2d'), r = devicePixelRatio || 1;
   // One tangled wave slowly combs out into six coloured ones as the work gets done.
-  const loop = t => { raf = calm.matches ? 0 : requestAnimationFrame(loop); if (!cv.isConnected) return cancelAnimationFrame(raf); const W = cv.clientWidth, H = cv.clientHeight; if (cv.width !== W * r) { cv.width = W * r; cv.height = H * r; } shown += (p - shown) * 0.05; if (calm.matches) shown = p; g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, W, H); g.lineWidth = 5; g.lineCap = 'round';
+  const loop = t => { raf = calm.matches ? 0 : requestAnimationFrame(loop); if (!cv.isConnected) return cancelAnimationFrame(raf); const W = cv.clientWidth, H = cv.clientHeight; if (cv.width !== W * r) { cv.width = W * r; cv.height = H * r; } shown += (p - shown) * 0.05; if (calm.matches) shown = p; g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, W, H); g.lineWidth = 2; g.lineCap = 'round';
     for (let i = 0; i < 6; i++) { g.strokeStyle = COLORS[i]; g.beginPath(); for (let x = 6; x <= W - 6; x += 5) { const u = x / W, open = clamp((shown * 1.25 - u) * 5, 0, 1), e = open * open * (3 - 2 * open), y = H / 2 + (i - 2.5) * H * 0.155 * e + Math.sin(u * (9 + i * 2.3) + t / (260 + i * 45) + i * 1.7) * (H * 0.26 * (1 - e) + 5) * Math.sin(Math.PI * u); x === 6 ? g.moveTo(x, y) : g.lineTo(x, y); } g.stroke(); } };
   raf = requestAnimationFrame(loop);
   return { signal: ctl.signal, set(v, msg) { p = v; const b = s.querySelector('b'); if (b) b.textContent = Math.round(v * 100) + '%'; if (msg) s.querySelector('p').textContent = msg; if (calm.matches) loop(0); } };
@@ -56,10 +57,10 @@ const oops = e => { if (e?.name === 'AbortError') return; console.error(e); retu
 const SERVER_NOTE = inClaude ? 'Links need the Offcut studio server, which this preview doesn’t have. Until you run it, save the video to your phone and open it here as a file.' : 'Links need a studio server. Link yours, or open a video saved on your phone.';
 function addSheet() {
   const s = sheet(`<h2>Add a sound</h2>
-    <button class="pick" style="--k:var(--k0)" data-add="link"><i data-i="link"></i><span><b>Paste a link</b>YouTube, TikTok, Instagram, SoundCloud</span></button>
-    <button class="pick" style="--k:var(--k1)" data-add="play"><i data-i="piano"></i><span><b>Play an instrument</b>Piano, guitar, drums and more</span></button>
-    <button class="pick" style="--k:var(--k3)" data-add="file"><i data-i="film"></i><span><b>Open a file</b>Video or audio from your phone</span></button>
-    <button class="pick" style="--k:var(--k4)" data-add="mic"><i data-i="mic"></i><span><b>Record your voice</b>Lands on its own track</span></button>`);
+    <button class="pick" data-add="link"><i data-i="link"></i><span><b>Paste a link</b>YouTube, TikTok, Instagram, SoundCloud</span></button>
+    <button class="pick" data-add="play"><i data-i="piano"></i><span><b>Play an instrument</b>Piano, guitar, drums and more</span></button>
+    <button class="pick" data-add="file"><i data-i="film"></i><span><b>Open a file</b>Video, audio or an Offcut project</span></button>
+    <button class="pick" data-add="mic"><i data-i="mic"></i><span><b>Record your voice</b>Lands on its own track</span></button>`);
   s.onclick = e => { const b = e.target.closest('[data-add]'); if (b) add(b.dataset.add); };
 }
 function add(kind) { if (kind === 'play') openPlayer(playUI); if (kind === 'link') linkSheet(); if (kind === 'file') $('#file').click(); if (kind === 'mic') { closeSheet(); setTimeout(record, 200); } }
@@ -93,7 +94,7 @@ async function readFile(file, w) {
   }
 }
 async function openFiles(files) {
-  files = [...files]; if (!files.length) return; const w = working(files.length > 1 ? 'Opening your files' : 'Opening your file', 'Reading the sound'); const got = [], bad = [];
+  files = [...files]; if (!files.length) return; const proj = files.find(isProject); if (proj) return openProjectFile(proj); const w = working(files.length > 1 ? 'Opening your files' : 'Opening your file', 'Reading the sound'); const got = [], bad = [];
   for (const f of files) { try { got.push(await readFile(f, w)); } catch (e) { if (w.signal.aborted) return; bad.push(oops(e)); } if (w.signal.aborted) return; }
   if (bad.length) toast(bad[0]); if (!got.length) return closeSheet();
   if (got.length === 1) return trim(got[0]);
@@ -124,8 +125,8 @@ async function record() {
   const at = engine.pos; let t = S.song.tracks.find(t => t.voice && !S.song.clips.some(c => c.track === t.id && c.start + c.dur > at)); recBefore = snapshot();
   if (!t) { const n = S.song.tracks.filter(t => t.voice).length; t = makeTrack(n ? `Voice ${n + 1}` : 'Voice', { voice: true }); S.song.tracks.push(t); emit('change'); }
   S.selected = null; emit('select'); showTrack(t.id); reveal(at); view.follow = true;
-  const rec = engine.startRecording(stream, countIn); rec.track = t.id; stream.getAudioTracks()[0].onended = () => engine.rec === rec && stopRec();
-  if (countIn) { const spb = 60 / S.song.bpm; for (let i = 0; i < 4; i++) setTimeout(() => { if (engine.rec === rec) $('#count').innerHTML = `<b>${4 - i}</b>`; }, i * spb * 1000 + 100); setTimeout(() => { if (engine.rec === rec || !engine.rec) $('#count').innerHTML = ''; }, spb * 4000 + 100); }
+  const rec = engine.startRecording(stream, set.count); rec.track = t.id; stream.getAudioTracks()[0].onended = () => engine.rec === rec && stopRec();
+  if (set.count) { const spb = 60 / S.song.bpm, n = set.count * 4; for (let i = 0; i < n; i++) setTimeout(() => { if (engine.rec === rec) $('#count').innerHTML = `<b>${4 - i % 4}</b>`; }, i * spb * 1000 + 100); setTimeout(() => { if (engine.rec === rec || !engine.rec) $('#count').innerHTML = ''; }, spb * 1000 * n + 100); }
 }
 let recording = false, recBefore = null;
 function stopRec() {
@@ -160,7 +161,7 @@ const act = {
 $('#clipbar').onclick = e => { const b = e.target.closest('button'); if (b && sel()) act[b.dataset.a](); };
 
 // ---------- Stem splitter ----------
-const playUI = { sheet, close: closeSheet, toast, countIn: () => countIn, keep: keepPart };
+const playUI = { sheet, close: closeSheet, toast, countIn: () => set.count, keep: keepPart };
 // Turns played or drawn notes into a clip. The notes stay with it, so it can be edited later.
 async function keepPart(part, at, clipId) {
   try {
@@ -229,36 +230,21 @@ function mixer(openId) {
 
 // ---------- Tempo, songs, export ----------
 function tempo() {
-  const s = sheet(`<h2>Tempo</h2>${slider('bpm', 'Speed', 50, 200, 1, S.song.bpm, S.song.bpm + ' bpm')}<button class="soft" id="tap">Tap along to find it</button><div class="row"><button class="soft grow ${engine.metro ? 'on' : ''}" id="metro" aria-pressed="${engine.metro}">Click track</button><button class="soft grow ${countIn ? 'on' : ''}" id="ci" aria-pressed="${countIn}">Count in before recording</button></div><p>Tempo sets the grid that clips snap to. It doesn’t change how they sound.</p>`);
+  const s = sheet(`<h2>Tempo and grid</h2>${slider('bpm', 'Tempo', 50, 200, 1, S.song.bpm, S.song.bpm + ' bpm')}<button class="soft" id="tap">Tap along to find it</button><div class="grid2"><label><span>Grid</span><select class="sel1" id="tgrid">${GRIDS.map(([v, n]) => `<option value="${v}" ${v === set.grid ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label><span>Count in</span><select class="sel1" id="tcount">${['Off', '1 bar', '2 bars'].map((n, i) => `<option value="${i}" ${i === set.count ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div><p>Tempo sets the grid that clips snap to. It doesn’t change how they sound.</p>`);
+  s.querySelector('#tgrid').onchange = e => put('grid', e.target.value); s.querySelector('#tcount').onchange = e => put('count', +e.target.value);
   const r = s.querySelector('input'); bindSliders(s, (k, v) => { S.song.bpm = v; $('#bpm').textContent = v; }, (k, v) => v + ' bpm'); let taps = [];
-  s.onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.id === 'metro') { engine.metro = !engine.metro; b.classList.toggle('on', engine.metro); b.setAttribute('aria-pressed', engine.metro); } if (b.id === 'ci') { countIn = !countIn; b.classList.toggle('on', countIn); b.setAttribute('aria-pressed', countIn); }
+  s.onclick = e => { const b = e.target.closest('button'); if (!b) return; 
     if (b.id === 'tap') { const n = performance.now(); if (taps.length && n - taps.at(-1) > 2000) taps = []; taps.push(n); taps = taps.slice(-9); if (taps.length > 2) { r.value = Math.round(60000 / ((n - taps[0]) / (taps.length - 1))); r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); } b.textContent = taps.length < 3 ? 'Keep tapping…' : `${S.song.bpm} bpm. Keep going to fine-tune`; } };
 }
-async function songs() {
-  await store.save(); const list = await store.list(), s = sheet(`<h2>Your songs</h2><input type="text" id="sname" maxlength="60" aria-label="Name of this song"><button class="go">New song</button><div id="slist" style="display:grid;gap:10px"></div><p>Songs are saved in this browser, on this device only.</p>`);
-  const n = s.querySelector('#sname'); n.value = S.song.name; n.onchange = () => edit(x => { x.name = n.value.trim() || 'Untitled song'; delete x.demo; });
-  s.querySelector('.go').onclick = () => { try { localStorage.setItem('offcut-seen', 1); } catch {} use(blankSong()); fit(); closeSheet(); };
-  for (const x of list) { if (x.id === S.song.id) continue; const f = el(`<div class="file"><button class="grow"><b></b><small></small></button><button class="ic" aria-label="Delete song">${I.trash}</button></div>`); f.querySelector('b').textContent = x.name; f.querySelector('small').textContent = `${x.tracks.length} track${x.tracks.length === 1 ? '' : 's'}, ${new Date(x.touched).toLocaleDateString()}`;
-    f.children[0].onclick = async () => { await store.open(x.id); fit(); closeSheet(); }; let sure = false; f.children[1].onclick = async e => { if (!sure) { sure = true; f.querySelector('small').textContent = 'Tap the bin again to delete for good'; return; } await store.remove(x.id); f.remove(); }; s.querySelector('#slist').append(f); }
+async function saveFile(blob, name) {
+  if (inClaude) { try { const d = await claude.use('downloads'); if (!d) return toast('Saving files isn’t available in this view.'); await d.save({ filename: name, data: blob }); } catch { toast('The file wasn’t saved.'); } return; }
+  const a = el('<a></a>'), url = URL.createObjectURL(blob); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
-function exportSheet() {
-  if (!S.song.clips.some(c => !c.muted)) return toast('Add a sound first, then export it.'); let mp3 = true;
-  const s = sheet(`<h2>Export your song</h2><div class="seg"><button class="on">MP3, small</button><button>WAV, full quality</button></div><button class="go">Make the file</button>`);
-  s.onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.className === 'go') return makeFile(mp3); mp3 = b === b.parentElement.children[0]; [...b.parentElement.children].forEach(x => x.classList.toggle('on', x === b)); };
-}
-async function makeFile(mp3) {
-  engine.pause(); const w = working('Making your song', 'Mixing everything together');
-  try {
-    const b = await renderSong(S.song, p => w.set(p * 0.5)); if (w.signal.aborted) return; let blob;
-    if (mp3) blob = await new Promise((ok, no) => { const k = new Worker('js/mp3-worker.js'); w.signal.addEventListener('abort', () => { k.terminate(); no(new DOMException('', 'AbortError')); }); k.onerror = no; k.onmessage = ({ data }) => { if (data.blob) { k.terminate(); ok(data.blob); } else w.set(0.5 + data.progress / 2, 'Squeezing it into an MP3'); }; const l = b.getChannelData(0).slice(), r = b.getChannelData(1).slice(); k.postMessage({ left: l, right: r, rate: b.sampleRate, kbps: 256 }, [l.buffer, r.buffer]); });
-    else blob = toWav(b);
-    done(blob, (S.song.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'song') + (mp3 ? '.mp3' : '.wav'));
-  } catch (e) { const m = oops(e); if (m) { closeSheet(); toast(m); } }
-}
-function done(blob, name) {
-  const url = URL.createObjectURL(blob), file = new File([blob], name, { type: blob.type }), canShare = !inClaude && navigator.canShare?.({ files: [file] });
-  const s = sheet(`<h2>It’s ready</h2><audio controls></audio><button class="go">Save ${name.endsWith('mp3') ? 'MP3' : 'WAV'} (${(blob.size / 1e6).toFixed(1)} MB)</button>${canShare ? '<button class="soft" id="share">Share</button>' : ''}`, { onClose: () => setTimeout(() => URL.revokeObjectURL(url), 60000) }); s.querySelector('audio').src = url;
-  s.querySelector('.go').onclick = async () => { if (inClaude) { try { const d = await claude.use('downloads'); if (!d) return toast('Saving files isn’t available in this view.'); await d.save({ filename: name, data: blob }); } catch { toast('The file wasn’t saved.'); } } else { const a = el('<a></a>'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); } };
+function done(blob, name, info = '') {
+  const file = new File([blob], name, { type: blob.type }), canShare = !inClaude && navigator.canShare?.({ files: [file] }), sound = blob.type.startsWith('audio/'), url = sound ? URL.createObjectURL(blob) : '';
+  const s = sheet(`<h2>Ready</h2><p id="fname" style="overflow-wrap:anywhere"></p>${sound ? '<audio controls></audio>' : ''}<p id="finfo"></p><button class="go">Save file (${blob.size < 1e6 ? Math.ceil(blob.size / 1e3) + ' KB' : (blob.size / 1e6).toFixed(1) + ' MB'})</button>${canShare ? '<button class="soft" id="share">Share</button>' : ''}`, { onClose: () => url && setTimeout(() => URL.revokeObjectURL(url), 60000) });
+  s.querySelector('#fname').textContent = name; s.querySelector('#finfo').textContent = info; s.querySelector('#finfo').hidden = !info; if (sound) { const a = s.querySelector('audio'); a.onerror = () => { a.hidden = true; }; a.src = url; }
+  s.querySelector('.go').onclick = () => saveFile(blob, name);
   if (canShare) s.querySelector('#share').onclick = () => navigator.share({ files: [file], title: S.song.name }).catch(() => {});
 }
 
@@ -294,73 +280,71 @@ function serverSheet(address = '', then) {
   go.onclick = run; f.onkeydown = e => { if (e.key === 'Enter') c.focus(); }; c.onkeydown = e => { if (e.key === 'Enter') run(); };
   if (s.querySelector('#unlink')) s.querySelector('#unlink').onclick = () => { unlinkServer(); closeSheet(); toast('Unlinked.'); };
 }
+setup({ sheet, close: closeSheet, toast, working, oops, done, fit, fills, recolor: () => recolor(), install: () => install(), canInstall: () => canInstall(), serverSheet: () => serverSheet(), where: () => where(), inClaude, pickProject: () => $('#pfile').click() });
 function recolor() { applyTheme(true); heads(); status(); redraw(); }
-function look() {
-  const demo = p => `--a:${p.bg};--b:${p.up};--t:${p.ink}`;
-  const s = sheet(`<h2>Make it yours</h2><div class="themes">${THEMES.map(t => `<button data-t="${t.id}" style="${demo(palette(t))}"><span class="mini">${[[5, 60, 0], [22, 70, 1], [0, 46, 3]].map(([x, w, c]) => `<u style="margin-left:${x}%;width:${w}%;background:${t.clips[c]}"></u>`).join('')}<em style="background:${t.accent}"></em></span>${t.name}</button>`).join('')}<button data-t="own" class="own"></button></div>
-    <div id="mine" class="row"><label class="soft grow">Background<input type="color" id="cbg"></label><label class="soft grow">Buttons<input type="color" id="cac"></label></div>
-    ${canInstall() ? '<button class="go" id="inst">Put Offcut on your phone</button>' : ''}
-    ${inClaude ? '' : `<h2>Studio server</h2><p id="srvst">${server.on ? `Linked to ${where()}. Links and AI splitting are on.` : 'A free helper you run on a computer. It brings in links and splits songs with AI.'}</p><button class="soft" id="srvgo">${server.on ? 'Change or unlink' : 'Link a server'}</button>`}
-    <details><summary>Sound credits</summary><p>Piano, organ, guitars, bass, strings, trumpet and saxophone: <a href="https://github.com/gleitz/midi-js-soundfonts" target="_blank" rel="noopener">FluidR3 GM</a> by Frank Wen, via Benjamin Gleitzman, <a href="https://creativecommons.org/licenses/by/3.0/us/" target="_blank" rel="noopener">CC BY 3.0</a>, a selection with pitches shifted. Drum kit: <a href="https://github.com/sfzinstruments/virtuosity_drums" target="_blank" rel="noopener">Virtuosity Drums</a>, played by Austin McMahon, CC0.</p></details>`);
-  const ui = () => { s.querySelectorAll('.themes button').forEach(b => { b.classList.toggle('on', b.dataset.t === pick.id); b.setAttribute('aria-pressed', b.dataset.t === pick.id); }); s.querySelector('#mine').hidden = pick.id !== 'own'; const o = s.querySelector('.own'); const was = pick.id; pick.id = 'own'; const t = chosen(), p = palette(t); pick.id = was; o.style.cssText = demo(p); o.innerHTML = `<span class="mini">${[[5, 60, 0], [22, 70, 1], [0, 46, 3]].map(([x, w, c]) => `<u style="margin-left:${x}%;width:${w}%;background:${t.clips[c]}"></u>`).join('')}<em style="background:${t.accent}"></em></span>Your own`; };
-  s.querySelector('#cbg').value = pick.bg; s.querySelector('#cac').value = pick.accent; ui();
-  s.addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (b) { pick.id = b.dataset.t; recolor(); ui(); } });
-  s.querySelector('#cbg').oninput = e => { pick.bg = e.target.value; recolor(); ui(); }; s.querySelector('#cac').oninput = e => { pick.accent = e.target.value; recolor(); ui(); };
-  if (s.querySelector('#inst')) s.querySelector('#inst').onclick = install;
-  if (s.querySelector('#srvgo')) s.querySelector('#srvgo').onclick = () => serverSheet();
-}
 
 // ---------- Main screen ----------
 function heads() {
   const h = $('#heads'), anySolo = S.song.tracks.some(t => t.solo);
-  h.innerHTML = S.song.tracks.map(t => `<div class="head ${t.mute || (anySolo && !t.solo) ? 'quiet' : ''}" data-t="${t.id}" style="--c:${colorOf(t)}"><div><span class="lv"></span><button class="nm"></button><div class="ms"><button class="m ${t.mute ? 'on' : ''}" aria-pressed="${t.mute}">M</button><button class="s ${t.solo ? 'on' : ''}" aria-pressed="${t.solo}">S</button></div></div></div>`).join('');
-  [...h.children].forEach((d, i) => { const t = S.song.tracks[i], n = d.querySelector('.nm'); n.textContent = t.name; n.setAttribute('aria-label', `${t.name}, open mixer`); d.querySelector('.m').setAttribute('aria-label', `Mute ${t.name}`); d.querySelector('.s').setAttribute('aria-label', `Solo ${t.name}`); });
+  h.innerHTML = S.song.tracks.map(t => `<div class="head ${t.mute || (anySolo && !t.solo) ? 'quiet' : ''}" data-t="${t.id}" style="--c:${colorOf(t)}"><div><span class="lv"></span><button class="nm"></button><div class="ms"><button class="m ${t.mute ? 'on' : ''}" aria-pressed="${t.mute}">M</button><button class="s ${t.solo ? 'on' : ''}" aria-pressed="${t.solo}">S</button></div><input type="range" min="0" max="1.2" step="0.01" value="${t.vol}" style="--p:${t.vol / 1.2 * 100}%;--c:${colorOf(t)}"></div></div>`).join('');
+  [...h.children].forEach((d, i) => { const t = S.song.tracks[i], n = d.querySelector('.nm'); n.textContent = t.name; n.setAttribute('aria-label', `${t.name}, open mixer`); d.querySelector('.m').setAttribute('aria-label', `Mute ${t.name}`); d.querySelector('.s').setAttribute('aria-label', `Solo ${t.name}`); d.querySelector('input').setAttribute('aria-label', `Volume of ${t.name}`); });
   moveHeads(view.y);
 }
 const moveHeads = y => [...$('#heads').children].forEach((d, i) => { d.style.transform = `translateY(${i * LANE - y}px)`; });
 $('#heads').onclick = e => { const b = e.target.closest('button'); if (!b || engine.rec) return; const t = trackById(b.closest('.head').dataset.t); if (b.classList.contains('m')) edit(() => { t.mute = !t.mute; }); else if (b.classList.contains('s')) edit(() => { t.solo = !t.solo; }); else mixer(t.id); };
+{ let before = null; $('#heads').addEventListener('input', e => { before ??= snapshot(); fill(e.target); trackById(e.target.closest('.head').dataset.t).vol = +e.target.value; engine.applyMix(); }); $('#heads').addEventListener('change', () => { if (before) pushUndo(before); before = null; }); }
 $('#heads').addEventListener('wheel', e => { view.y += e.deltaY; zoomTo(view.pps); }, { passive: true });
+let hinted = false; try { hinted = !!localStorage.getItem('offcut-hinted'); } catch {}
 function status() {
   const c = sel(); $('[data-a=notes]').hidden = !c?.part; $('#ctx').classList.toggle('sel', !!c && !engine.rec); $('#clipbar').inert = !c || !!engine.rec;
-  $('#hint').textContent = engine.rec ? 'Recording. Headphones keep the song out of your mic.' : !S.song.clips.length ? 'Your sounds will show up here as coloured clips.' : touch ? 'Tap a clip to edit it. Hold and drag to move it. Pinch to zoom.' : 'Click a clip to edit it, or drag to move it. Pull its ends to trim.';
+  if (c && !hinted) { hinted = true; try { localStorage.setItem('offcut-hinted', 1); } catch {} } $('#hint').textContent = engine.rec ? 'Recording. Headphones keep the song out of your mic.' : hinted || !S.song.clips.length ? '' : touch ? 'Tap a clip to edit it. Hold and drag to move it. Pinch to zoom.' : 'Click a clip to edit it. Drag to move it, or pull its ends to trim.';
   $('#undo').disabled = !S.undo.length; $('#redo').disabled = !S.redo.length; $('#songname').textContent = S.song.name; $('#bpm').textContent = S.song.bpm; $('#empty').hidden = !!S.song.tracks.length;
 }
 function transport() {
   const p = engine.playing, r = !!engine.rec; $('#play').innerHTML = p && !r ? I.pause : r ? I.stop : I.play; $('#play').setAttribute('aria-label', r ? 'Stop recording' : p ? 'Pause' : 'Play');
   document.body.classList.toggle('recording', r); $('#rec i').innerHTML = r ? I.stop : I.dot; $('#rec span').textContent = r ? 'Stop' : 'Record'; status();
 }
-on('change', () => { heads(); status(); }); on('select', status); on('transport', transport); let warned = false; on('savefail', () => { if (!warned) { warned = true; toast('This browser isn’t saving songs. Export before you leave.'); } });
+on('change', () => { heads(); status(); }); on('select', status); on('transport', transport); let warned = false; on('savefail', () => { if (!warned) { warned = true; toast('This browser isn’t saving projects. Save a project file before you leave.'); } });
 const toggle = () => { if (engine.rec) return stopRec(); if (engine.playing) return engine.pause(); if (!S.song.clips.length) return toast('Add a sound first.'); view.follow = true; if (engine.pos >= songEnd() - 0.02) engine.pos = 0; reveal(engine.pos); engine.play(); };
 $('#play').onclick = toggle; $('#rec').onclick = record; $('#add').onclick = addSheet; $('#mix').onclick = () => mixer();
-$('#start').onclick = () => { engine.seek(0); reveal(0); view.x = -10 / view.pps; redraw(); }; $('#undo').onclick = undo; $('#redo').onclick = redo; $('#export').onclick = exportSheet; $('#tempo').onclick = tempo; $('#songs').onclick = songs; $('#look').onclick = look; $('#fit').onclick = fit;
-$('#snap').onclick = e => { view.snap = !view.snap; e.currentTarget.setAttribute('aria-pressed', view.snap); toast(view.snap ? 'Clips snap to the beat and to each other.' : 'Clips move freely.'); };
+$('#start').onclick = () => { engine.seek(0); reveal(0); view.x = -10 / view.pps; redraw(); }; $('#undo').onclick = undo; $('#redo').onclick = redo; $('#export').onclick = () => exportPage(); $('#tempo').onclick = tempo; $('#songs').onclick = projectsPage; $('#look').onclick = () => settingsPage(); $('#fit').onclick = fit;
+$('#snap').onclick = e => { view.snap = !view.snap; e.currentTarget.setAttribute('aria-pressed', view.snap); toast(view.snap ? 'Snap is on.' : 'Snap is off. Clips move freely.'); };
+$('#grid').innerHTML = GRIDS.map(([v, n]) => `<option value="${v}">${n}</option>`).join(''); $('#grid').onchange = e => { put('grid', e.target.value); e.target.blur(); };
+$('#metro').onclick = () => put('metro', !set.metro);
+const settle2 = () => { engine.metro = set.metro; $('#metro').setAttribute('aria-pressed', set.metro); $('#grid').value = set.grid; }; watch(() => { settle2(); heads(); }); settle2();
+$('#pfile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; if (!isProject(f)) return toast('Choose a file that ends in .offcut.'); openProjectFile(f); };
 $('#empty').onclick = e => { const b = e.target.closest('[data-add]'); if (b) add(b.dataset.add); };
 $('#file').onchange = e => { openFiles(e.target.files); e.target.value = ''; };
 addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drop'); }); addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drop'); });
 addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drop'); if (engine.rec) return; if (e.dataTransfer.files.length) openFiles(e.dataTransfer.files); else { const u = e.dataTransfer.getData('text'); if (/https?:/.test(u)) linkSheet(u); } });
 addEventListener('paste', e => { if (dlg.open || engine.rec) return; const u = e.clipboardData.getData('text'); if (/https?:\/\//.test(u)) linkSheet(u.trim()); else if (e.clipboardData.files.length) openFiles(e.clipboardData.files); });
+// After a click or tap, let go of the button so Space plays instead of pressing it again.
+addEventListener('pointerup', () => { const f = document.activeElement; if (!dlg.open && f && f !== document.body && !/SELECT|CANVAS/.test(f.tagName)) f.blur(); }, true);
 addEventListener('keydown', e => {
-  if (dlg.open || /INPUT|TEXTAREA/.test(e.target.tagName)) return; const k = e.key.toLowerCase(), cmd = e.metaKey || e.ctrlKey; let hit = true;
-  if (k === ' ') { if (e.target.tagName === 'BUTTON') return; toggle(); } else if (k === 'r' && !cmd) record(); else if (engine.rec) return; else if (cmd && k === 'z') e.shiftKey ? redo() : undo(); else if (cmd && k === 'd' && sel()) act.copy(); else if (k === 's' && !cmd && sel()) act.split(); else if ((k === 'delete' || k === 'backspace') && sel()) act.del();
+  if (dlg.open || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && !(e.target.type === 'range' && !e.key.startsWith('Arrow'))) return; const k = e.key.toLowerCase(), cmd = e.metaKey || e.ctrlKey; let hit = true;
+  if (k === ' ') { if (e.target.tagName === 'BUTTON') return; toggle(); } else if (k === 'r' && !cmd) record(); else if (engine.rec) return; else if (cmd && k === 'z') e.shiftKey ? redo() : undo(); else if (cmd && k === 'd' && sel()) act.copy(); else if (cmd && k === 's') saveProjectFile(); else if (cmd && k === 'e') exportPage(); else if (cmd && k === 'o') $('#pfile').click(); else if (k === 's' && !cmd && sel()) act.split(); else if ((k === 'delete' || k === 'backspace') && sel()) act.del();
   else if ((k === 'arrowleft' || k === 'arrowright') && e.target.tagName !== 'BUTTON') { const d = (k === 'arrowleft' ? -1 : 1) * (e.shiftKey ? 0.02 : view.snap ? 60 / S.song.bpm : 0.1); if (sel()) edit(() => { sel().start = Math.max(0, sel().start + d); }); else engine.seek(engine.now() + d); }
   else if (k === 'escape' && S.selected) { S.selected = null; emit('select'); } else hit = false; if (hit) e.preventDefault();
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { if (engine.rec) stopRec(); store.save(); } });
 
-// Moving picture behind the clock: the sound itself, one bar per band, resting as a soft row of dots.
-const viz = $('#viz'), vg = viz.getContext('2d'), N = 40, bars = new Float32Array(N); let bins, vw = 0, vh = 0;
-new ResizeObserver(() => { const r = devicePixelRatio || 1; vw = viz.clientWidth; vh = viz.clientHeight; viz.width = vw * r; viz.height = vh * r; vg.setTransform(r, 0, 0, r, 0, 0); }).observe(viz);
+// Behind the clock: the sound's spectrum when there's room, and a level meter along the bottom.
+const viz = $('#viz'), vg = viz.getContext('2d'); let bins, bars = [], vw = 0, vh = 0, va = 0, vb = 0, lev = 0, top = 0, topAt = 0;
+{ const size = () => { const r = devicePixelRatio || 1, d = viz.getBoundingClientRect(); vw = d.width; vh = d.height; viz.width = vw * r; viz.height = vh * r; vg.setTransform(r, 0, 0, r, 0, 0); va = $('#clock').getBoundingClientRect().right - d.left + 14; vb = $('.tools').getBoundingClientRect().left - d.left - 14; }, o = new ResizeObserver(size); for (const q of [viz, $('#clock'), $('.tools')]) o.observe(q); }
 function drawViz(t) {
   vg.clearRect(0, 0, vw, vh); if (engine.out && engine.playing) { bins ||= new Uint8Array(engine.out.frequencyBinCount); engine.out.getByteFrequencyData(bins); }
-  const step = Math.min(11, (vw - Math.min(190, vw * 0.5) - 12) / N), from = vw - 12 - step * N;
-  for (let i = 0; i < N; i++) { let v = 0; if (engine.rec) v = engine.rec.level * (0.5 + 0.5 * Math.sin(i * 1.7 + t / 90)); else if (engine.playing && bins) { const a = 2 * 1.155 ** i | 0, b = Math.max(a + 1, 2 * 1.155 ** (i + 1) | 0); for (let j = a; j < b && j < bins.length; j++) v = Math.max(v, bins[j] / 255); v = v ** 1.8; }
-    bars[i] += (v - bars[i]) * (v > bars[i] ? 0.5 : 0.14); const idle = engine.playing || calm.matches ? 0 : 0.03 * (1 + Math.sin(t / 700 + i * 0.35)), h = 4 + (bars[i] + idle) * (vh - 58); vg.fillStyle = COLORS[(i * 7 / N) | 0]; vg.beginPath(); vg.roundRect(from + i * step, vh * 0.31 + 2 - h / 2, Math.max(2, step - 3), h, 3); vg.fill(); }
+  const wide = Math.min(260 * scale.u, vb - va), n = wide > 50 ? Math.floor(wide / 4) : 0, ratio = 512 ** (1 / Math.max(1, n)); while (bars.length < n) bars.push(0); vg.fillStyle = C.ink;
+  for (let i = 0; i < n; i++) { let v = 0; if (engine.rec) v = engine.rec.level * (0.5 + 0.5 * Math.sin(i * 1.7 + t / 90)); else if (engine.playing && bins) { const a = 2 * ratio ** i | 0, b = Math.max(a + 1, 2 * ratio ** (i + 1) | 0); for (let j = a; j < b && j < bins.length; j++) v = Math.max(v, bins[j] / 255); v **= 1.7; }
+    bars[i] += (v - bars[i]) * (v > bars[i] ? 0.6 : 0.16); const h = Math.max(1, bars[i] * (vh - 14)); vg.globalAlpha = 0.25 + bars[i] * 0.6; vg.fillRect(vb - n * 4 + i * 4, vh - 6 - h, 3, h); }
+  const now = engine.rec ? engine.rec.level : engine.level(), db = v => clamp((20 * Math.log10(v + 1e-6) + 48) / 48, 0, 1); lev = Math.max(now, lev * 0.9); if (now >= top || t - topAt > 1200) { top = now; topAt = t; }
+  vg.globalAlpha = 1; vg.fillStyle = C.low; vg.fillRect(0, vh - 3, vw, 3); vg.fillStyle = C.hi; vg.fillRect(0, vh - 3, vw * db(lev), 3); if (top > 0.004) { vg.fillStyle = top > 0.89 ? C.accent : C.ink; vg.fillRect(vw * db(top) - 2, vh - 3, 2, 3); }
 }
-let shownTime = '', beat = 1;
+let shownTime = '', shownBeat = '', meters = false;
 function loop(t) {
   requestAnimationFrame(loop); engine.tick(); frame(t); drawViz(t);
   const s = clock(engine.now()); if (s !== shownTime) $('#time').textContent = shownTime = s;
-  if (engine.playing || beat > 1.002) { const l = engine.rec ? engine.rec.level : engine.level(); beat += ((engine.playing ? 1 + l * 0.28 : 1) - beat) * 0.3; $('#play').style.setProperty('--beat', calm.matches ? 1 : beat.toFixed(3)); for (const h of $('#heads').children) h.querySelector('.lv').style.transform = `scaleY(${(engine.playing ? 0.12 + Math.min(0.88, engine.level(h.dataset.t) * 1.3) : 0.12).toFixed(2)})`; }
+  const b = engine.now() * S.song.bpm / 60 + 1e-6, bb = `${(b / 4 | 0) + 1}.${(b % 4 | 0) + 1}`; if (bb !== shownBeat) $('#beat').textContent = shownBeat = bb;
+  if (engine.playing || meters) { meters = engine.playing; for (const h of $('#heads').children) h.querySelector('.lv').style.setProperty('--l', engine.playing ? Math.min(1, engine.level(h.dataset.t) * 1.3).toFixed(2) : 0); }
 }
 initTimeline($('#tl'), moveHeads); strip(); status(); transport(); requestAnimationFrame(loop); checkServer();
 if ('serviceWorker' in navigator && !inClaude) navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => { if (standalone) { navigator.storage?.persist?.(); setTimeout(async () => { for (const f of files()) await fetch(f).catch(() => {}); }, 4000); } }).catch(() => {}); // the installed app keeps every sound for offline use
@@ -369,10 +353,12 @@ if ('serviceWorker' in navigator && !inClaude) navigator.serviceWorker.register(
   let ok = false; if (last) { try { ok = await store.open(last); } catch {} }
   let seen = false; try { seen = localStorage.getItem('offcut-seen'); } catch {}
   if (!ok && !seen) await loadDemo().catch(e => console.warn('No demo', e)); fit(); if (!ok) { S.undo = []; pop(S.song.clips.map(c => c.id)); } status(); document.body.dataset.ready = 1;
+  window.launchQueue?.setConsumer(async p => { if (p.files?.length) openFiles([await p.files[0].getFile()]); }); // a project opened from the computer's files
   const hash = () => { const to = new URLSearchParams(location.hash.slice(1)).get('server'); if (to && !inClaude) { history.replaceState(null, '', location.pathname + location.search); serverSheet(to); return true; } }; // from the server's QR code
   addEventListener('hashchange', hash); if (hash()) return;
   const q = new URLSearchParams(location.search), link = [q.get('url'), q.get('text'), q.get('title')].map(x => x?.match(/https?:\/\/\S+/)?.[0]).find(Boolean); // shared into the installed app
   if (link) { history.replaceState(null, '', location.pathname); await checkServer(); server.links ? getLink(link) : linkSheet(link); }
 })();
+const geo = () => ({ LANE, HEAD, RULER });
 // For tests and the curious: open the console and look around.
-window.offcut = { S, engine, view, renderSong, buffers, store };
+window.offcut = { S, engine, view, renderSong, buffers, store, set, geo };

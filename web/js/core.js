@@ -1,6 +1,8 @@
 // Song data, undo history, the audio engine and saving. No page elements in here.
 
 import { COLORS, WINE } from './theme.js';
+import { set } from './settings.js';
+import { wav } from './encode.js';
 export { COLORS };
 export const colorOf = t => COLORS[t.ci % 8];
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
@@ -16,7 +18,7 @@ export const PEAK_RATE = 200; // peaks per second
 
 export const S = { song: blankSong(), selected: null, undo: [], redo: [] };
 
-export function blankSong(name = 'Untitled song') {
+export function blankSong(name = 'Untitled') {
   return { id: uid(), name, bpm: 100, tracks: [], clips: [], touched: Date.now() };
 }
 export function makeTrack(name, props = {}) {
@@ -73,10 +75,11 @@ export function computePeaks(b) {
 
 // ---------- Engine ----------
 function impulse(ctx, secs = 2.2) {
+  let seed = 7; const noise = () => (seed = seed * 48271 % 2147483647) / 2147483647; // the same room every time, so exports repeat and separate tracks add up to the mix
   const n = ctx.sampleRate * secs | 0, b = ctx.createBuffer(2, n, ctx.sampleRate);
   for (let c = 0; c < 2; c++) {
     const d = b.getChannelData(c);
-    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 3;
+    for (let i = 0; i < n; i++) d[i] = (noise() * 2 - 1) * (1 - i / n) ** 3;
   }
   return b;
 }
@@ -129,7 +132,7 @@ function scheduleClip(ctx, c, dest, at, from) {
 }
 
 export const engine = {
-  ctx: null, playing: false, pos: 0, metro: false, strips: new Map(), live: [], base: 0, from: 0, nextBeat: 0, rec: null, perf: false,
+  ctx: null, playing: false, pos: 0, metro: set.metro, strips: new Map(), live: [], base: 0, from: 0, nextBeat: 0, rec: null, perf: false,
   ready() {
     if (!this.ctx) {
       try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {} // sound even with the iPhone silent switch on
@@ -171,7 +174,7 @@ export const engine = {
   seek(t) { t = Math.max(0, t); if (this.playing && !this.rec) this.play(t); else if (!this.rec) this.pos = t; emit('seek'); },
   click(when, strong) {
     const o = this.ctx.createOscillator(), g = this.ctx.createGain();
-    o.frequency.value = strong ? 1650 : 1100; g.gain.setValueAtTime(0.35, when); g.gain.exponentialRampToValueAtTime(0.001, when + 0.05);
+    o.frequency.value = strong ? 1650 : 1100; g.gain.setValueAtTime(Math.max(0.002, set.click), when); g.gain.exponentialRampToValueAtTime(0.001, when + 0.05);
     o.connect(g).connect(this.ctx.destination); o.start(when); o.stop(when + 0.06); this.live.push(o);
   },
   tick() { // called every frame
@@ -194,15 +197,15 @@ export const engine = {
     const ctx = this.ready();
     if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('mic'), { name: 'Insecure' });
     try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch {}
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: set.echo, noiseSuppression: set.noise, autoGainControl: set.agc, ...(set.mic && { deviceId: { ideal: set.mic } }) } });
     if (!this.workletReady) { await ctx.audioWorklet.addModule('js/recorder-worklet.js'); this.workletReady = true; }
     await ctx.resume();
     return stream;
   },
-  startRecording(stream, countIn) {
+  startRecording(stream, bars) { // bars to count in first
     const ctx = this.ctx, src = ctx.createMediaStreamSource(stream), node = new AudioWorkletNode(ctx, 'recorder', { numberOfOutputs: 1 });
     const mute = ctx.createGain(); mute.gain.value = 0; src.connect(node).connect(mute).connect(ctx.destination);
-    const spb = 60 / S.song.bpm, wait = countIn ? spb * 4 : 0, at = this.pos;
+    const spb = 60 / S.song.bpm, wait = spb * 4 * bars, at = this.pos;
     const rec = this.rec = { chunks: [], first: null, at, peaks: [], level: 0, src, node, stream, begin: 0 };
     node.port.onmessage = ({ data }) => {
       if (rec.first === null) rec.first = data.time;
@@ -211,7 +214,7 @@ export const engine = {
       rec.level = m; if (data.time >= rec.begin) rec.peaks.push(m);
     };
     this.play(at, wait + 0.12); rec.begin = this.base; rec.chunkSecs = 1024 / ctx.sampleRate;
-    if (countIn) for (let i = 0; i < 4; i++) this.click(this.base - wait + i * spb, i === 0);
+    for (let i = 0; i < 4 * bars; i++) this.click(this.base - wait + i * spb, i % 4 === 0);
     emit('transport'); return rec;
   },
   stopRecording() {
@@ -238,13 +241,13 @@ export async function decode(arrayBuffer) {
   const ctx = engine.ctx || new OfflineAudioContext(2, 1, 44100);
   return new Promise((ok, no) => { const p = ctx.decodeAudioData(arrayBuffer, ok, no); p?.catch?.(no); });
 }
-export async function renderSong(song = S.song, onProgress) {
-  const end = song.clips.reduce((m, c) => c.muted ? m : Math.max(m, c.start + c.dur), 0);
-  const wet = song.tracks.some(t => t.fx.reverb || t.fx.echo), rate = 44100, ctx = new OfflineAudioContext(2, Math.ceil((end + (wet ? 2.5 : 0.1)) * rate), rate);
-  const master = buildMaster(ctx); master.limit.connect(ctx.destination);
+export const loudEnd = song => song.clips.reduce((m, c) => c.muted ? m : Math.max(m, c.start + c.dur), 0);
+export async function renderSong(song = S.song, onProgress, { rate = 44100, from = 0, to = 0, limit = true } = {}) {
+  const end = loudEnd(song), wet = song.tracks.some(t => t.fx.reverb || t.fx.echo), secs = to && to < end - 0.001 ? to - from : end - from + (wet ? 2.5 : 0.1);
+  const ctx = new OfflineAudioContext(2, Math.max(1, Math.ceil(secs * rate)), rate), master = buildMaster(ctx); (limit ? master.limit : master.input).connect(ctx.destination);
   for (const t of song.tracks) {
     const n = buildStrip(ctx, master); applyStrip(n, t, song, ctx, true);
-    for (const c of song.clips) if (c.track === t.id) scheduleClip(ctx, c, n.input, 0, 0);
+    for (const c of song.clips) if (c.track === t.id) scheduleClip(ctx, c, n.input, 0, from);
   }
   const iv = onProgress && setInterval(() => onProgress(ctx.currentTime / (ctx.length / rate)), 100);
   try { return await ctx.startRendering(); } finally { clearInterval(iv); }
@@ -256,16 +259,7 @@ export function sliceBuffer(b, off, secs) {
   for (let c = 0; c < out.numberOfChannels; c++) out.copyToChannel(b.getChannelData(c).subarray(a, a + n), c);
   return out;
 }
-export function toWav(b) {
-  const ch = Math.min(2, b.numberOfChannels), n = b.length, buf = new ArrayBuffer(44 + n * ch * 2), v = new DataView(buf);
-  const str = (o, s) => [...s].forEach((x, i) => v.setUint8(o + i, x.charCodeAt(0)));
-  str(0, 'RIFF'); v.setUint32(4, 36 + n * ch * 2, true); str(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
-  v.setUint16(22, ch, true); v.setUint32(24, b.sampleRate, true); v.setUint32(28, b.sampleRate * ch * 2, true);
-  v.setUint16(32, ch * 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * ch * 2, true);
-  const out = new Int16Array(buf, 44);
-  for (let c = 0; c < ch; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) out[i * ch + c] = clamp(d[i], -1, 1) * 32767; }
-  return new Blob([buf], { type: 'audio/wav' });
-}
+export const toWav = b => wav(Array.from({ length: Math.min(2, b.numberOfChannels) }, (_, c) => b.getChannelData(c)), b.sampleRate, 16);
 
 // ---------- Saving (this device only) ----------
 let dbp;
@@ -284,20 +278,27 @@ export const store = {
   saveSoon() { clearTimeout(this.timer); this.timer = setTimeout(() => this.save(), 500); },
   async save() {
     clearTimeout(this.timer); const song = JSON.parse(snapshot());
-    if (!song.clips.length && !song.tracks.length) return;
+    if (!song.clips.length && !song.tracks.length && /^Untitled/.test(song.name)) return;
     try { await op('songs', 'readwrite', s => s.put(song, song.id)); localStorage.setItem('offcut-last', song.id); } catch (e) { failed(e); }
   },
   saveBuffer(id, b) {
     const ch = []; for (let c = 0; c < b.numberOfChannels; c++) ch.push(b.getChannelData(c).slice());
     return op('buffers', 'readwrite', s => s.put({ rate: b.sampleRate, ch }, id)).catch(failed);
   },
+  put: song => op('songs', 'readwrite', s => s.put(song, song.id)),
+  get: id => op('songs', 'readonly', s => s.get(id)),
+  async sounds(song) { // every sound a saved song uses, without opening it
+    const out = new Map(); for (const id of new Set(song.clips.map(c => c.buf))) { const b = buffers.get(id) || await this.buffer(id); if (b) out.set(id, b); } return out;
+  },
+  async buffer(id) {
+    const r = await op('buffers', 'readonly', s => s.get(id)); if (!r) return null;
+    const b = new AudioBuffer({ length: r.ch[0].length, numberOfChannels: r.ch.length, sampleRate: r.rate }); r.ch.forEach((d, i) => b.copyToChannel(d, i)); return b;
+  },
   async list() { try { return (await op('songs', 'readonly', s => s.getAll())).sort((a, b) => b.touched - a.touched); } catch { return []; } },
   async open(id) {
     const song = await op('songs', 'readonly', s => s.get(id)); if (!song) return false;
     for (const b of new Set(song.clips.map(c => c.buf))) if (!buffers.has(b)) {
-      const r = await op('buffers', 'readonly', s => s.get(b)); if (!r) continue;
-      const ab = new AudioBuffer({ length: r.ch[0].length, numberOfChannels: r.ch.length, sampleRate: r.rate });
-      r.ch.forEach((d, i) => ab.copyToChannel(d, i)); buffers.set(b, ab);
+      const ab = await this.buffer(b); if (ab) buffers.set(b, ab);
     }
     song.clips = song.clips.filter(c => buffers.has(c.buf));
     use(song); this.tidy(); return true;
@@ -305,8 +306,9 @@ export const store = {
   async remove(id) { await op('songs', 'readwrite', s => s.delete(id)); if (localStorage.getItem('offcut-last') === id) localStorage.removeItem('offcut-last'); this.tidy(); },
   async tidy() { // drop sounds no saved song or undo step uses
     const keep = new Set([snapshot(), ...S.undo, ...S.redo].flatMap(j => JSON.parse(j).clips.map(c => c.buf)));
-    for (const s of await this.list()) s.clips.forEach(c => keep.add(c.buf));
-    try { for (const k of await op('buffers', 'readonly', s => s.getAllKeys())) if (!keep.has(k)) await op('buffers', 'readwrite', s => s.delete(k)); } catch {}
+    try {
+      for (const s of await op('songs', 'readonly', s => s.getAll())) s.clips.forEach(c => keep.add(c.buf)); // if this fails, nothing is dropped
+      for (const k of await op('buffers', 'readonly', s => s.getAllKeys())) if (!keep.has(k)) await op('buffers', 'readwrite', s => s.delete(k)); } catch {}
     for (const k of buffers.keys()) if (!keep.has(k)) { buffers.delete(k); peakCache.delete(k); }
   },
 };

@@ -35,7 +35,11 @@ Without the server the left column still works, so the `web` folder can sit on a
 - **Links suddenly failing** usually means a site changed. Restart the server; it updates yt-dlp.
 - **Piano and guitar** are the weakest parts of this AI model, especially piano. Vocals, drums and bass are strong.
 - Only use sounds you have the right to use. Downloading may be against a site's terms.
-- Themes, your own colors and installing are under the palette button.
+- **Settings** (sliders button): interface size (automatic, small to extra large), track height, themes, grid, ruler, count-in, microphone, export defaults, storage, server.
+- **Projects** (song name, top left): keep several, rename, duplicate, delete, and save or open `.offcut` project files.
+- **Export**: the mix, separate tracks in a zip, one clip, or a project file. MP3, WAV, FLAC and AIFF everywhere; M4A and Opus where the browser can encode them. Bitrate, bit depth, sample rate, loudness target, range, fade and tags.
+
+An `.offcut` file is a zip with `project.json` and each sound as 24-bit FLAC (or 32-bit WAV for an exact copy).
 - Instrument recordings are credited in `web/sounds/CREDITS.txt`. Keep that credit if you share the app.
 - Songs live in the browser on that one device. Export anything you want to keep.
 - Settings: `OFFCUT_MAX_MINUTES` (60), `OFFCUT_MAX_UPLOAD_MB` (800), `OFFCUT_SITES` (comma-separated allowed sites), `PORT` (8000).
