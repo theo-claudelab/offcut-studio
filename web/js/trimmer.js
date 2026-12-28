@@ -10,7 +10,7 @@ export function openTrimmer(src, { sheet, el, toast, onAdd, back }) {
     <div class="row"><button class="soft grow" id="tplay"></button><button class="soft" id="tzoom">Zoom in</button></div>
     <div class="nudge">${['Start', 'End'].map((n, i) => `<div><button data-n="${i}" data-d="-0.1" aria-label="${n} a little earlier">−</button><span><small>${n}</small><b></b></span><button data-n="${i}" data-d="0.1" aria-label="${n} a little later">+</button><button class="here" data-h="${i}">${n} at the line</button></div>`).join('')}</div>
     <div class="parts"></div><div class="seg" id="tlay" hidden><button class="on">One after another</button><button>On separate tracks</button></div>
-    <button class="go" id="tgo"></button>`, { onClose: () => { cancelAnimationFrame(raf); m.pause(); m.removeAttribute('src'); m.load(); sizer.disconnect(); if (src.kind === 'local') URL.revokeObjectURL(src.url); } });
+    <button class="go" id="tgo"></button>`, { middle: true, cls: 'trim', keep: () => 'Add it to your song first, or press × to close.', onClose: () => { cancelAnimationFrame(raf); m.pause(); m.removeAttribute('src'); m.load(); sizer.disconnect(); if (src.kind === 'local') URL.revokeObjectURL(src.url); } });
   const q = x => s.querySelector(x); q('h2').textContent = src.title;
   const m = document.createElement('video'); m.playsInline = true; m.preload = 'auto'; m.src = src.url; if (src.video)  q('.vid').append(m);
   let bad = false; m.onerror = () => { bad = true; q('.vid').hidden = true; };

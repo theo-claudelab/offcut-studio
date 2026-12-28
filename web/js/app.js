@@ -1,6 +1,6 @@
-import { S, bus, on, emit, engine, store, edit, undo, redo, pushUndo, snapshot, changed, use, blankSong, makeTrack, makeClip, addBuffer, buffers, clipById, trackById, songEnd, clamp, uid, computePeaks, colorOf, PEAK_RATE, decode, sliceBuffer, renderSong, toWav, COLORS } from './core.js';
+import { S, bus, on, emit, engine, store, edit, undo, redo, pushUndo, snapshot, changed, use, blankSong, makeTrack, makeClip, addBuffer, buffers, clipById, trackById, songEnd, picked, clamp, uid, computePeaks, colorOf, PEAK_RATE, decode, sliceBuffer, renderSong, toWav, COLORS } from './core.js';
 import { I } from './icons.js';
-import { initTimeline, frame, view, fit, pop, reveal, showTrack, redraw, zoomTo, fades, LANE, HEAD, RULER } from './timeline.js';
+import { initTimeline, frame, view, fit, pop, reveal, showTrack, scrollBy, redraw, zoomTo, fades, LANE, HEAD, RULER } from './timeline.js';
 import { openTrimmer, clock } from './trimmer.js';
 import { server, checkServer, importLink, importUpload, cutRemote, aiStems, quickStems, UserError } from './api.js';
 import { loadDemo } from './demo.js';
@@ -23,14 +23,34 @@ const touch = matchMedia('(pointer:coarse)').matches;
 let toastT; function toast(msg) { const t = $('#toast'); try { t.hidePopover(); } catch {} t.textContent = msg; try { t.showPopover(); } catch {} clearTimeout(toastT); toastT = setTimeout(() => { try { t.hidePopover(); } catch {} }, 2600 + msg.length * 35); }
 const dlg = $('#sheet'); let sheetClosed = null;
 function settle() { const f = sheetClosed; sheetClosed = null; f?.(); }
-function sheet(html, { onClose, cls = '' } = {}) {
-  settle(); const old = $('#body'), body = el('<div id="body"></div>'); body.innerHTML = html; old.replaceWith(body); icons(body); fills(body); sheetClosed = onClose;
-  dlg.className = cls; if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; dlg.style.transform = ''; if (!body.querySelector('[autofocus]')) dlg.focus(); return body;
+// Windows. On bigger screens they drop down from the button that opened them, or sit in the middle if there isn't one.
+let opener = null, openedAt = 0, spot = null, guard = null;
+const bar = '#top button, #out button, #deck button, #bar button, #clipbar button, #heads .head';
+document.addEventListener('click', e => { if (dlg.contains(e.target)) return; opener = e.target.closest(bar)?.getBoundingClientRect() || null; openedAt = performance.now(); }, true);
+const openFrom = (x, y) => { opener = new DOMRect(x, y, 0, 0); openedAt = performance.now(); };
+function anchor() {
+  const st = dlg.style, big = innerWidth >= 768 * scale.u && innerHeight >= 480 * scale.u; st.left = st.top = st.bottom = st.maxHeight = ''; dlg.classList.toggle('hang', !!spot && big); if (!spot || !big) return;
+  const w = dlg.offsetWidth, gap = spot.width ? 6 : 0, left = spot.left + w > innerWidth - 8 ? spot.right - w : spot.left; st.left = clamp(left, 8, Math.max(8, innerWidth - w - 8)) + 'px';
+  if (spot.bottom < innerHeight * 0.6) { st.top = spot.bottom + gap + 'px'; st.maxHeight = innerHeight - spot.bottom - gap - 10 + 'px'; } else { st.top = 'auto'; st.bottom = innerHeight - spot.top + gap + 'px'; st.maxHeight = spot.top - gap - 10 + 'px'; }
 }
-function closeSheet() { if (!dlg.open || dlg.classList.contains('bye')) return; settle(); dlg.classList.add('bye'); setTimeout(() => { if (dlg.classList.contains('bye')) { dlg.className = ''; dlg.close(); $('#body').innerHTML = ''; } }, calm.matches ? 0 : 190); }
-dlg.addEventListener('cancel', e => { e.preventDefault(); closeSheet(); }); dlg.tabIndex = -1;
-let downOut = false; dlg.addEventListener('pointerdown', e => { downOut = e.target === dlg && e.clientY < dlg.getBoundingClientRect().top; }); dlg.addEventListener('click', e => { if (downOut && e.target === dlg) closeSheet(); });
-{ const gr = $('.grab'); let y0 = null; gr.onpointerdown = e => { y0 = e.clientY; gr.setPointerCapture(e.pointerId); }; gr.onpointermove = e => { if (y0 !== null) dlg.style.transform = `translateY(${Math.max(0, e.clientY - y0)}px)`; }; gr.onpointerup = gr.onpointercancel = e => { if (y0 !== null && e.clientY - y0 > 70) closeSheet(); dlg.style.transform = ''; y0 = null; }; }
+function sheet(html, { onClose, cls = '', middle = cls === 'full', keep } = {}) { // keep: says why a click outside shouldn't close it right now
+  const fresh = !dlg.open || dlg.classList.contains('bye');
+  settle(); const old = $('#body'), body = el('<div id="body"></div>'); body.innerHTML = html; old.replaceWith(body); icons(body); fills(body); sheetClosed = onClose; guard = keep;
+  if (fresh) spot = performance.now() - openedAt < 1500 ? opener : null; if (middle) spot = null;
+  dlg.className = cls; if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; dlg.style.transform = ''; anchor(); if (!body.querySelector('[autofocus]')) dlg.focus(); return body;
+}
+function closeSheet() { if (!dlg.open || dlg.classList.contains('bye')) return; settle(); guard = null; dlg.classList.add('bye'); setTimeout(() => { if (dlg.classList.contains('bye')) { dlg.className = ''; dlg.close(); $('#body').innerHTML = ''; } }, calm.matches ? 0 : 190); }
+dlg.addEventListener('cancel', e => { e.preventDefault(); closeSheet(); }); dlg.tabIndex = -1; $('#shut').onclick = closeSheet; addEventListener('resize', () => dlg.open && (spot = null, anchor()));
+const outside = e => { const b = dlg.getBoundingClientRect(); return e.target === dlg && (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom); };
+let downOut = false; dlg.addEventListener('pointerdown', e => { downOut = outside(e); });
+dlg.addEventListener('click', e => {
+  if (!downOut || !outside(e)) return; const why = guard?.(); if (why) return toast(why);
+  const from = dlg.classList.contains('hang') && spot; closeSheet(); if (!from) return;
+  const next = [...document.querySelectorAll('#top button, #out button, #deck button, #bar button')].find(b => { const q = b.getBoundingClientRect(); return !b.disabled && e.clientX >= q.left && e.clientX <= q.right && e.clientY >= q.top && e.clientY <= q.bottom; }); // straight to another menu with one click
+  if (next && Math.abs(next.getBoundingClientRect().left - from.left) > 2) next.click();
+});
+dlg.addEventListener('contextmenu', e => { if (outside(e)) { e.preventDefault(); if (!guard?.()) closeSheet(); } });
+{ const gr = $('.grab'); let y0 = null; gr.onpointerdown = e => { if (e.pointerType === 'mouse' || e.target.closest('button')) return; y0 = e.clientY; gr.setPointerCapture(e.pointerId); }; gr.onpointermove = e => { if (y0 !== null) dlg.style.transform = `translateY(${Math.max(0, e.clientY - y0)}px)`; }; gr.onpointerup = gr.onpointercancel = e => { if (y0 !== null && e.clientY - y0 > 70) closeSheet(); dlg.style.transform = ''; y0 = null; }; }
 const fill = r => r.style.setProperty('--p', (r.value - r.min) / (r.max - r.min) * 100 + '%');
 const fills = root => root.querySelectorAll('input[type=range]').forEach(fill);
 const slider = (key, label, min, max, step, val, text) => `<label class="sl"><span>${label}</span><input type="range" id="f-${key}" data-k="${key}" min="${min}" max="${max}" step="${step}" value="${val}"><output>${text}</output></label>`;
@@ -42,7 +62,7 @@ function bindSliders(root, apply, text) {
   root.addEventListener('change', e => { if (e.target.dataset.k && before) { pushUndo(before); before = null; } });
 }
 function working(title, note, onStop) {
-  const ctl = new AbortController(), s = sheet(`<div class="work"><canvas aria-hidden="true"></canvas><h2></h2><b>0%</b><p id="stage-note" role="status"></p><button class="soft">Stop</button></div>`, { onClose: () => { ctl.abort(); cancelAnimationFrame(raf); } });
+  const ctl = new AbortController(), s = sheet(`<div class="work"><canvas aria-hidden="true"></canvas><h2></h2><b>0%</b><p id="stage-note" role="status"></p><button class="soft">Stop</button></div>`, { keep: () => 'Still working. Press Stop to cancel.', onClose: () => { ctl.abort(); cancelAnimationFrame(raf); } });
   s.querySelector('h2').textContent = title; s.querySelector('p').textContent = note; s.querySelector('button').onclick = () => { closeSheet(); onStop?.(); };
   let raf = 0, p = 0, shown = 0; const cv = s.querySelector('canvas'), g = cv.getContext('2d'), r = devicePixelRatio || 1;
   // One tangled wave slowly combs out into six coloured ones as the work gets done.
@@ -138,16 +158,34 @@ function stopRec() {
 }
 
 // ---------- Clip tools ----------
-const sel = () => clipById(S.selected);
-const TOOLS = [['grid', 'Notes', 'notes'], ['split', 'Split', 'split'], ['stems', 'Stems', 'stems'], ['tune', 'Adjust', 'adjust'], ['copy', 'Copy', 'copy'], ['trash', 'Delete', 'del']];
+const sel = () => clipById(S.selected), several = n => `${n} clips`;
+const unpick = () => { view.many = false; S.selected = null; emit('select'); };
+const TOOLS = [['grid', 'Notes', 'notes'], ['split', 'Split', 'split'], ['stems', 'Stems', 'stems'], ['tune', 'Adjust', 'adjust'], ['copy', 'Copy', 'copy'], ['trash', 'Delete', 'del'], ['pick', 'Select', 'many']];
 $('#clipbar').innerHTML = TOOLS.map(([i, n, a]) => `<button data-a="${a}">${I[i]}${n}</button>`).join('');
+$('#clipbar').prepend(el('<b id="howmany" hidden></b>'));
 const act = {
   notes() { openEditor(playUI, S.selected); },
-  split() { const c = sel(), t = engine.now(), at = t - c.start; if (at < 0.05 || at > c.dur - 0.05) return toast('Move the white line over this clip, to where you want the cut.');
-    let id; edit(s => { const b = { ...c, id: uid(), start: t, off: c.off + at * c.rate, dur: c.dur - at, fadeIn: 0 }; c.dur = at; c.fadeOut = 0; fades(c); fades(b); s.clips.push(b); id = b.id; }); S.selected = id; emit('select'); pop([id]); navigator.vibrate?.(15); },
-  copy() { const c = sel(); let id; edit(s => { let at = c.start + c.dur; const same = s.clips.filter(x => x.track === c.track && x !== c).sort((a, b) => a.start - b.start); for (const o of same) if (at < o.start + o.dur - 0.01 && at + c.dur > o.start + 0.01) at = o.start + o.dur; const n = { ...c, id: uid(), start: at }; s.clips.push(n); id = n.id; }); S.selected = id; emit('select'); reveal(clipById(id).start); pop([id]); },
-  del() { const id = S.selected; edit(s => { s.clips = s.clips.filter(c => c.id !== id); }); S.selected = null; emit('select'); },
+  split() {
+    const t = engine.now(), hits = picked().filter(c => t - c.start >= 0.05 && t - c.start <= c.dur - 0.05); if (!hits.length) return toast('Move the white line over the clip, to where you want the cut.');
+    const ids = []; edit(s => { for (const c of hits) { const at = t - c.start, b = { ...c, id: uid(), start: t, off: c.off + at * c.rate, dur: c.dur - at, fadeIn: 0 }; c.dur = at; c.fadeOut = 0; fades(c); fades(b); s.clips.push(b); ids.push(b.id); } }); S.sel = new Set(ids); emit('select'); pop(ids); navigator.vibrate?.(15);
+  },
+  copy() { // copies go right after the originals, in the first gap where they all fit
+    const from = picked(), ids = []; edit(s => {
+      const a = Math.min(...from.map(c => c.start)), e = 1e-6; let by = Math.max(...from.map(c => c.start + c.dur)) - a;
+      for (let again = true, n = 0; again && n < 2000; n++) { again = false; for (const c of from) for (const o of s.clips) if (o.track === c.track && c.start + by < o.start + o.dur - 0.01 && c.start + by + c.dur > o.start + 0.01) { by = o.start + o.dur - c.start + e; again = true; } }
+      for (const c of from) { const n = { ...c, id: uid(), start: c.start + by }; s.clips.push(n); ids.push(n.id); }
+    }); S.sel = new Set(ids); emit('select'); reveal(Math.min(...picked().map(c => c.start))); pop(ids);
+  },
+  del() { const n = S.sel.size, ids = S.sel; edit(s => { s.clips = s.clips.filter(c => !ids.has(c.id)); }); unpick(); if (n > 1) toast(`${several(n)} deleted. Undo brings them back.`); },
+  many() { if (view.many) return unpick(); view.many = true; status(); toast('Tap more clips to select them, then drag any of them.'); },
+  adjustAll() {
+    const cs = picked(), f = cs[0], longest = Math.min(10, Math.max(...cs.map(c => c.dur)) / 2).toFixed(2), off = cs.every(c => c.muted);
+    const s = sheet(`<h2>Adjust ${several(cs.length)}</h2>${slider('gain', 'Volume', 0, 2, 0.01, f.gain, pct(f.gain))}${slider('fadeIn', 'Fade in', 0, longest, 0.05, f.fadeIn, secs(f.fadeIn))}${slider('fadeOut', 'Fade out', 0, longest, 0.05, f.fadeOut, secs(f.fadeOut))}<p>Moving a slider sets the same value on every selected clip.</p><button class="soft" id="off">${off ? 'Turn clips on' : 'Turn clips off'}</button>`);
+    bindSliders(s, (k, v) => { for (const c of picked()) c[k] = k === 'gain' ? v : Math.min(v, c.dur / 2); }, (k, v) => k === 'gain' ? pct(v) : secs(v));
+    s.querySelector('#off').onclick = () => { edit(() => { for (const c of picked()) c.muted = !off; }); closeSheet(); };
+  },
   adjust() {
+    if (S.sel.size > 1) return act.adjustAll();
     const c = sel(), s = sheet(`<h2>Adjust clip</h2><input type="text" id="cname" maxlength="60" aria-label="Clip name">
       ${slider('gain', 'Volume', 0, 2, 0.01, c.gain, pct(c.gain))}${slider('fadeIn', 'Fade in', 0, Math.min(10, c.dur / 2).toFixed(2), 0.05, c.fadeIn, secs(c.fadeIn))}${slider('fadeOut', 'Fade out', 0, Math.min(10, c.dur / 2).toFixed(2), 0.05, c.fadeOut, secs(c.fadeOut))}${slider('rate', 'Speed', 0.5, 2, 0.01, c.rate, c.rate.toFixed(2) + '×')}
       <p>Speed also shifts the pitch, like a record player.</p><div class="row"><button class="soft grow" id="rev">Play backwards</button><button class="soft grow ${c.muted ? 'on' : ''}" id="off">${c.muted ? 'Turn clip on' : 'Turn clip off'}</button></div>`);
@@ -158,7 +196,13 @@ const act = {
   },
   stems: () => stemSheet(),
 };
-$('#clipbar').onclick = e => { const b = e.target.closest('button'); if (b && sel()) act[b.dataset.a](); };
+// Right-click menus
+function menuAt(kind, x, y) {
+  if (engine.rec) return; openFrom(x, y); if (kind !== 'clip') return addSheet();
+  const s = sheet(`<div class="menu">${TOOLS.filter(([, , a]) => a !== 'many' && (a !== 'notes' || sel()?.part) && (a !== 'stems' || sel())).map(([i, n, a]) => (a === 'del' ? `<button data-a="off">${I.stop}${picked().every(c => c.muted) ? 'Turn on' : 'Turn off'}</button>` : '') + `<button data-a="${a}">${I[i]}${n}</button>`).join('')}</div>`, { cls: 'pop' });
+  s.onclick = e => { const a = e.target.closest('button')?.dataset.a; if (!a) return; openFrom(x, y); closeSheet(); if (a === 'off') { const v = !picked().every(c => c.muted); edit(() => { for (const c of picked()) c.muted = v; }); } else act[a](); };
+}
+$('#clipbar').onclick = e => { const b = e.target.closest('button'); if (b && (S.sel.size || view.many)) act[b.dataset.a](); };
 
 // ---------- Stem splitter ----------
 const playUI = { sheet, close: closeSheet, toast, countIn: () => set.count, keep: keepPart };
@@ -218,13 +262,13 @@ function mixer(openId) {
   if (!S.song.tracks.length) return toast('Add a sound first, then mix it here.');
   const s = sheet(''); let open = openId;
   const ui = () => { s.innerHTML = '<h2>Mixer</h2>' + S.song.tracks.map(t => `<section class="tr" data-t="${t.id}" style="--c:${colorOf(t)}"><div class="row"><span class="dot"></span><b class="grow"></b><div class="ms row" style="gap:6px"><button class="m ${t.mute ? 'on' : ''}" aria-pressed="${t.mute}" aria-label="Mute">M</button><button class="s ${t.solo ? 'on' : ''}" aria-pressed="${t.solo}" aria-label="Solo">S</button></div><button class="soft fx ${open === t.id ? 'on' : ''}" aria-expanded="${open === t.id}">Effects</button></div>
-      ${slider('vol', 'Volume', 0, 1.2, 0.01, t.vol, pct(t.vol))}${open === t.id ? slider('pan', 'Left/right', -1, 1, 0.02, t.pan, side(t.pan)) + slider('reverb', 'Reverb', 0, 1, 0.01, t.fx.reverb, pct(t.fx.reverb)) + slider('echo', 'Echo', 0, 1, 0.01, t.fx.echo, pct(t.fx.echo)) + slider('low', 'Bass', -15, 15, 1, t.fx.low, db(t.fx.low)) + slider('mid', 'Middle', -15, 15, 1, t.fx.mid, db(t.fx.mid)) + slider('high', 'Treble', -15, 15, 1, t.fx.high, db(t.fx.high)) + `<div class="dots" role="group" aria-label="Track color">${COLORS.map((c, i) => `<button data-ci="${i}" style="--k:${c}" class="${i === t.ci % 8 ? 'on' : ''}" aria-label="Color ${i + 1}"></button>`).join('')}</div><div class="row"><input type="text" class="tn" maxlength="40" aria-label="Track name"><button class="soft del">Delete track</button></div>` : ''}</section>`).join('');
+      ${slider('vol', 'Volume', 0, 1.2, 0.01, t.vol, pct(t.vol))}${open === t.id ? slider('pan', 'Left/right', -1, 1, 0.02, t.pan, side(t.pan)) + slider('reverb', 'Reverb', 0, 1, 0.01, t.fx.reverb, pct(t.fx.reverb)) + slider('echo', 'Echo', 0, 1, 0.01, t.fx.echo, pct(t.fx.echo)) + slider('low', 'Bass', -15, 15, 1, t.fx.low, db(t.fx.low)) + slider('mid', 'Middle', -15, 15, 1, t.fx.mid, db(t.fx.mid)) + slider('high', 'Treble', -15, 15, 1, t.fx.high, db(t.fx.high)) + `<div class="dots" role="group" aria-label="Track color">${COLORS.map((c, i) => `<button data-ci="${i}" style="--k:${c}" class="${i === t.ci % 8 ? 'on' : ''}" aria-label="Color ${i + 1}"></button>`).join('')}</div><div class="row"><input type="text" class="tn" maxlength="40" aria-label="Track name"><button class="soft del">Delete track</button></div><div class="row"><button class="soft grow up">Move up</button><button class="soft grow dn">Move down</button></div>` : ''}</section>`).join('');
     s.querySelectorAll('.tr').forEach(r => { const t = trackById(r.dataset.t); r.querySelector('b').textContent = t.name; r.querySelectorAll('input').forEach(i => { i.id = ''; i.style.setProperty('--c', colorOf(t)); }); const n = r.querySelector('.tn'); if (n) n.value = t.name; }); fills(s); };
   ui(); if (openId) s.querySelector(`[data-t="${openId}"]`)?.scrollIntoView({ block: 'nearest' });
   bindSliders(s, (k, v, i) => { const t = trackById(i.closest('.tr').dataset.t); if (k in t.fx) t.fx[k] = v; else t[k] = v; engine.applyMix(); }, (k, v) => k === 'pan' ? side(v) : ['low', 'mid', 'high'].includes(k) ? db(v) : pct(v));
   s.addEventListener('change', e => { if (e.target.classList.contains('tn')) { const t = trackById(e.target.closest('.tr').dataset.t); edit(() => { t.name = e.target.value.trim() || 'Track'; }); ui(); } });
   s.onclick = e => { const b = e.target.closest('button'); if (!b) return; const id = b.closest('.tr').dataset.t, t = trackById(id);
-    if (b.dataset.ci) edit(() => { t.ci = +b.dataset.ci; }); else if (b.classList.contains('m')) edit(() => { t.mute = !t.mute; }); else if (b.classList.contains('s')) edit(() => { t.solo = !t.solo; }); else if (b.classList.contains('fx')) open = open === id ? null : id;
+    if (b.dataset.ci) edit(() => { t.ci = +b.dataset.ci; }); else if (b.classList.contains('m')) edit(() => { t.mute = !t.mute; }); else if (b.classList.contains('s')) edit(() => { t.solo = !t.solo; }); else if (b.classList.contains('fx')) open = open === id ? null : id; else if (b.classList.contains('up') || b.classList.contains('dn')) shiftTrack(id, b.classList.contains('up') ? -1 : 1);
     else if (b.classList.contains('del')) { edit(x => { x.tracks = x.tracks.filter(y => y.id !== id); x.clips = x.clips.filter(c => c.track !== id); }); emit('select'); if (!S.song.tracks.length) return closeSheet(); toast('Track deleted. Undo brings it back.'); } ui(); };
 }
 
@@ -286,25 +330,54 @@ function recolor() { applyTheme(true); heads(); status(); redraw(); }
 // ---------- Main screen ----------
 function heads() {
   const h = $('#heads'), anySolo = S.song.tracks.some(t => t.solo);
-  h.innerHTML = S.song.tracks.map(t => `<div class="head ${t.mute || (anySolo && !t.solo) ? 'quiet' : ''}" data-t="${t.id}" style="--c:${colorOf(t)}"><div><span class="lv"></span><button class="nm"></button><div class="ms"><button class="m ${t.mute ? 'on' : ''}" aria-pressed="${t.mute}">M</button><button class="s ${t.solo ? 'on' : ''}" aria-pressed="${t.solo}">S</button></div><input type="range" min="0" max="1.2" step="0.01" value="${t.vol}" style="--p:${t.vol / 1.2 * 100}%;--c:${colorOf(t)}"></div></div>`).join('');
-  [...h.children].forEach((d, i) => { const t = S.song.tracks[i], n = d.querySelector('.nm'); n.textContent = t.name; n.setAttribute('aria-label', `${t.name}, open mixer`); d.querySelector('.m').setAttribute('aria-label', `Mute ${t.name}`); d.querySelector('.s').setAttribute('aria-label', `Solo ${t.name}`); d.querySelector('input').setAttribute('aria-label', `Volume of ${t.name}`); });
+  h.innerHTML = S.song.tracks.map(t => `<div class="head ${t.mute || (anySolo && !t.solo) ? 'quiet' : ''} ${tsel.has(t.id) ? 'chosen' : ''}" data-t="${t.id}" style="--c:${colorOf(t)}"><div><span class="lv"></span><button class="nm" title="Drag to reorder"></button><div class="ms"><button class="m ${t.mute ? 'on' : ''}" aria-pressed="${t.mute}">M</button><button class="s ${t.solo ? 'on' : ''}" aria-pressed="${t.solo}">S</button></div><input type="range" min="0" max="1.2" step="0.01" value="${t.vol}" style="--p:${t.vol / 1.2 * 100}%;--c:${colorOf(t)}"></div></div>`).join('');
+  [...h.children].forEach((d, i) => { const t = S.song.tracks[i], n = d.querySelector('.nm'); n.textContent = t.name; n.setAttribute('aria-label', `${t.name}, open mixer. Alt and up or down arrow moves this track`); d.querySelector('.m').setAttribute('aria-label', `Mute ${t.name}`); d.querySelector('.s').setAttribute('aria-label', `Solo ${t.name}`); d.querySelector('input').setAttribute('aria-label', `Volume of ${t.name}`); });
   moveHeads(view.y);
 }
-const moveHeads = y => [...$('#heads').children].forEach((d, i) => { d.style.transform = `translateY(${i * LANE - y}px)`; });
-$('#heads').onclick = e => { const b = e.target.closest('button'); if (!b || engine.rec) return; const t = trackById(b.closest('.head').dataset.t); if (b.classList.contains('m')) edit(() => { t.mute = !t.mute; }); else if (b.classList.contains('s')) edit(() => { t.solo = !t.solo; }); else mixer(t.id); };
+// Tracks: Shift-click a name to select several (with their clips), drag a name to change the order.
+let tsel = new Set(), sorting = null, swallow = false;
+const moveHeads = y => { for (const d of $('#heads').children) { const i = S.song.tracks.findIndex(t => t.id === d.dataset.t), k = sorting ? sorting.ids.indexOf(d.dataset.t) : -1; d.style.transform = `translateY(${k < 0 ? i * LANE - y : sorting.top + k * LANE}px)`; } };
+const markHeads = () => { for (const d of $('#heads').children) d.classList.toggle('chosen', tsel.has(d.dataset.t)); };
+function pickTrack(id) {
+  const on = !tsel.has(id); on ? tsel.add(id) : tsel.delete(id); for (const c of S.song.clips) if (c.track === id) on ? S.sel.add(c.id) : S.sel.delete(c.id); const keep = tsel; emit('select'); tsel = keep; markHeads();
+}
+function slot() { // slot the dragged tracks in where they're being held
+  const s = sorting, rest = S.song.tracks.filter(t => !s.ids.includes(t.id)), at = clamp(Math.round((s.top + view.y) / LANE), 0, rest.length), next = [...rest.slice(0, at), ...s.ids.map(trackById), ...rest.slice(at)];
+  if (next.some((t, i) => t !== S.song.tracks[i])) { S.song.tracks = next; navigator.vibrate?.(6); } redraw(); moveHeads(view.y);
+}
+function shiftTrack(id, by) { const i = S.song.tracks.findIndex(t => t.id === id), j = i + by; if (i < 0 || j < 0 || j >= S.song.tracks.length) return; edit(s => { s.tracks.splice(j, 0, ...s.tracks.splice(i, 1)); }); showTrack(id); }
+{
+  const box = $('#heads'); let d = null;
+  const lift = () => { const s = d; s.ids = S.song.tracks.filter(t => t.id === s.id || (tsel.has(s.id) && tsel.has(t.id))).map(t => t.id); s.before = snapshot(); s.grab = LANE * (s.ids.indexOf(s.id) + 0.5); s.top = s.y - s.grab; sorting = s; try { box.setPointerCapture(s.pid); } catch {} box.classList.add('sorting'); for (const h of box.children) h.classList.toggle('lift', s.ids.includes(h.dataset.t)); navigator.vibrate?.(12); slot();
+    s.timer = setInterval(() => { const e = s.y > box.clientHeight - 20 ? 6 : s.y < 14 ? -6 : 0; if (e && scrollBy(e)) slot(); }, 16); };
+  const end = () => { const s = d; d = null; if (!s) return; clearTimeout(s.hold); if (sorting !== s) return; clearInterval(s.timer); sorting = null; box.classList.remove('sorting'); swallow = true; setTimeout(() => { swallow = false; }, 60); pushUndo(s.before); heads(); redraw(); };
+  box.addEventListener('pointerdown', e => { const h = e.target.closest('.head'); if (!h || e.button || engine.rec || d || e.target.tagName === 'INPUT') return; const y = e.clientY - box.getBoundingClientRect().top; const s = d = { id: h.dataset.t, pid: e.pointerId, y0: y, y, mouse: e.pointerType === 'mouse' }; if (!s.mouse) s.hold = setTimeout(() => { if (d === s && !s.scroll) lift(); }, 260); });
+  addEventListener('pointermove', e => { if (!d || e.pointerId !== d.pid) return; const y = e.clientY - box.getBoundingClientRect().top, dy = y - d.y; d.y = y;
+    if (sorting === d) { d.top = clamp(y - d.grab, 0, S.song.tracks.length * LANE - view.y); slot(); } else if (d.scroll) scrollBy(-dy); else if (Math.abs(y - d.y0) > 6) { if (d.mouse) lift(); else { clearTimeout(d.hold); d.scroll = true; swallow = true; setTimeout(() => { swallow = false; }, 400); } } });
+  addEventListener('pointerup', e => d?.pid === e.pointerId && end()); addEventListener('pointercancel', e => d?.pid === e.pointerId && end());
+  box.addEventListener('contextmenu', e => { e.preventDefault(); const h = e.target.closest('.head'); if (h && !engine.rec && !touch) { openFrom(e.clientX, e.clientY); mixer(h.dataset.t); } });
+  box.addEventListener('keydown', e => { const id = e.target.closest('.head')?.dataset.t; if (id && e.altKey && /^Arrow(Up|Down)$/.test(e.key)) { e.preventDefault(); e.stopPropagation(); shiftTrack(id, e.key === 'ArrowUp' ? -1 : 1); box.querySelector(`[data-t="${id}"] .nm`)?.focus(); } });
+}
+$('#heads').onclick = e => {
+  const b = e.target.closest('button'), h = e.target.closest('.head'); if (swallow || !h || engine.rec) return; const t = trackById(h.dataset.t), all = tsel.has(t.id) ? S.song.tracks.filter(x => tsel.has(x.id)) : [t];
+  if (b?.classList.contains('m')) { const v = !t.mute; edit(() => { for (const x of all) x.mute = v; }); } else if (b?.classList.contains('s')) { const v = !t.solo; edit(() => { for (const x of all) x.solo = v; }); }
+  else if (e.shiftKey || e.ctrlKey || e.metaKey || view.many) pickTrack(t.id); else if (b) mixer(t.id);
+};
 { let before = null; $('#heads').addEventListener('input', e => { before ??= snapshot(); fill(e.target); trackById(e.target.closest('.head').dataset.t).vol = +e.target.value; engine.applyMix(); }); $('#heads').addEventListener('change', () => { if (before) pushUndo(before); before = null; }); }
 $('#heads').addEventListener('wheel', e => { view.y += e.deltaY; zoomTo(view.pps); }, { passive: true });
 let hinted = false; try { hinted = !!localStorage.getItem('offcut-hinted'); } catch {}
 function status() {
-  const c = sel(); $('[data-a=notes]').hidden = !c?.part; $('#ctx').classList.toggle('sel', !!c && !engine.rec); $('#clipbar').inert = !c || !!engine.rec;
-  if (c && !hinted) { hinted = true; try { localStorage.setItem('offcut-hinted', 1); } catch {} } $('#hint').textContent = engine.rec ? 'Recording. Headphones keep the song out of your mic.' : hinted || !S.song.clips.length ? '' : touch ? 'Tap a clip to edit it. Hold and drag to move it. Pinch to zoom.' : 'Click a clip to edit it. Drag to move it, or pull its ends to trim.';
+  const c = sel(), n = S.sel.size; if (!n) view.many = false; for (const id of tsel) if (!trackById(id)) tsel.delete(id);
+  $('[data-a=notes]').hidden = !c?.part; $('[data-a=stems]').hidden = n !== 1; $('[data-a=many]').hidden = !touch && !view.many; $('[data-a=many]').lastChild.textContent = view.many ? 'Done' : 'Select'; $('#howmany').hidden = n < 2; $('#howmany').textContent = several(n);
+  $('#ctx').classList.toggle('sel', !!n && !engine.rec); $('#clipbar').inert = !n || !!engine.rec;
+  if (n && !hinted) { hinted = true; try { localStorage.setItem('offcut-hinted', 1); } catch {} } $('#hint').textContent = engine.rec ? 'Recording. Headphones keep the song out of your mic.' : hinted || !S.song.clips.length ? '' : touch ? 'Tap a clip to edit it. Hold and drag to move it. Hold a track’s name to reorder.' : 'Click a clip to edit it. Drag across empty space or Shift-click to select several. Drag a track’s name to reorder.';
   $('#undo').disabled = !S.undo.length; $('#redo').disabled = !S.redo.length; $('#songname').textContent = S.song.name; $('#bpm').textContent = S.song.bpm; $('#empty').hidden = !!S.song.tracks.length;
 }
 function transport() {
   const p = engine.playing, r = !!engine.rec; $('#play').innerHTML = p && !r ? I.pause : r ? I.stop : I.play; $('#play').setAttribute('aria-label', r ? 'Stop recording' : p ? 'Pause' : 'Play');
   document.body.classList.toggle('recording', r); $('#rec i').innerHTML = r ? I.stop : I.dot; $('#rec span').textContent = r ? 'Stop' : 'Record'; status();
 }
-on('change', () => { heads(); status(); }); on('select', status); on('transport', transport); let warned = false; on('savefail', () => { if (!warned) { warned = true; toast('This browser isn’t saving projects. Save a project file before you leave.'); } });
+on('change', () => { heads(); status(); }); on('select', () => { tsel = new Set(); markHeads(); status(); }); on('transport', transport); let warned = false; on('savefail', () => { if (!warned) { warned = true; toast('This browser isn’t saving projects. Save a project file before you leave.'); } });
 const toggle = () => { if (engine.rec) return stopRec(); if (engine.playing) return engine.pause(); if (!S.song.clips.length) return toast('Add a sound first.'); view.follow = true; if (engine.pos >= songEnd() - 0.02) engine.pos = 0; reveal(engine.pos); engine.play(); };
 $('#play').onclick = toggle; $('#rec').onclick = record; $('#add').onclick = addSheet; $('#mix').onclick = () => mixer();
 $('#start').onclick = () => { engine.seek(0); reveal(0); view.x = -10 / view.pps; redraw(); }; $('#undo').onclick = undo; $('#redo').onclick = redo; $('#export').onclick = () => exportPage(); $('#tempo').onclick = tempo; $('#songs').onclick = projectsPage; $('#look').onclick = () => settingsPage(); $('#fit').onclick = fit;
@@ -322,9 +395,9 @@ addEventListener('paste', e => { if (dlg.open || engine.rec) return; const u = e
 addEventListener('pointerup', () => { const f = document.activeElement; if (!dlg.open && f && f !== document.body && !/SELECT|CANVAS/.test(f.tagName)) f.blur(); }, true);
 addEventListener('keydown', e => {
   if (dlg.open || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && !(e.target.type === 'range' && !e.key.startsWith('Arrow'))) return; const k = e.key.toLowerCase(), cmd = e.metaKey || e.ctrlKey; let hit = true;
-  if (k === ' ') { if (e.target.tagName === 'BUTTON') return; toggle(); } else if (k === 'r' && !cmd) record(); else if (engine.rec) return; else if (cmd && k === 'z') e.shiftKey ? redo() : undo(); else if (cmd && k === 'd' && sel()) act.copy(); else if (cmd && k === 's') saveProjectFile(); else if (cmd && k === 'e') exportPage(); else if (cmd && k === 'o') $('#pfile').click(); else if (k === 's' && !cmd && sel()) act.split(); else if ((k === 'delete' || k === 'backspace') && sel()) act.del();
-  else if ((k === 'arrowleft' || k === 'arrowright') && e.target.tagName !== 'BUTTON') { const d = (k === 'arrowleft' ? -1 : 1) * (e.shiftKey ? 0.02 : view.snap ? 60 / S.song.bpm : 0.1); if (sel()) edit(() => { sel().start = Math.max(0, sel().start + d); }); else engine.seek(engine.now() + d); }
-  else if (k === 'escape' && S.selected) { S.selected = null; emit('select'); } else hit = false; if (hit) e.preventDefault();
+  if (k === ' ') { if (e.target.tagName === 'BUTTON') return; toggle(); } else if (k === 'r' && !cmd) record(); else if (engine.rec) return; else if (cmd && k === 'z') e.shiftKey ? redo() : undo(); else if (cmd && k === 'd' && S.sel.size) act.copy(); else if (cmd && k === 's') saveProjectFile(); else if (cmd && k === 'e') exportPage(); else if (cmd && k === 'o') $('#pfile').click(); else if (k === 's' && !cmd && S.sel.size) act.split(); else if ((k === 'delete' || k === 'backspace') && S.sel.size) act.del(); else if (cmd && k === 'a') { S.sel = new Set(S.song.clips.map(c => c.id)); emit('select'); }
+  else if ((k === 'arrowleft' || k === 'arrowright') && e.target.tagName !== 'BUTTON') { const d = (k === 'arrowleft' ? -1 : 1) * (e.shiftKey ? 0.02 : view.snap ? 60 / S.song.bpm : 0.1); const cs = picked(); if (cs.length) { const by = Math.max(d, -Math.min(...cs.map(c => c.start))); edit(() => { for (const c of cs) c.start += by; }); } else engine.seek(engine.now() + d); }
+  else if (k === 'escape' && S.sel.size) unpick(); else hit = false; if (hit) e.preventDefault();
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { if (engine.rec) stopRec(); store.save(); } });
 
@@ -346,7 +419,7 @@ function loop(t) {
   const b = engine.now() * S.song.bpm / 60 + 1e-6, bb = `${(b / 4 | 0) + 1}.${(b % 4 | 0) + 1}`; if (bb !== shownBeat) $('#beat').textContent = shownBeat = bb;
   if (engine.playing || meters) { meters = engine.playing; for (const h of $('#heads').children) h.querySelector('.lv').style.setProperty('--l', engine.playing ? Math.min(1, engine.level(h.dataset.t) * 1.3).toFixed(2) : 0); }
 }
-initTimeline($('#tl'), moveHeads); strip(); status(); transport(); requestAnimationFrame(loop); checkServer();
+initTimeline($('#tl'), moveHeads, menuAt); strip(); status(); transport(); requestAnimationFrame(loop); checkServer();
 if ('serviceWorker' in navigator && !inClaude) navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => { if (standalone) { navigator.storage?.persist?.(); setTimeout(async () => { for (const f of files()) await fetch(f).catch(() => {}); }, 4000); } }).catch(() => {}); // the installed app keeps every sound for offline use
 (async () => {
   let last = null; try { last = localStorage.getItem('offcut-last'); } catch {}

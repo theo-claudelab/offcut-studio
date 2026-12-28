@@ -16,7 +16,12 @@ export const buffers = new Map(); // id -> AudioBuffer
 const peakCache = new Map();
 export const PEAK_RATE = 200; // peaks per second
 
-export const S = { song: blankSong(), selected: null, undo: [], redo: [] };
+export const S = {
+  song: blankSong(), undo: [], redo: [], sel: new Set(), // sel: ids of every selected clip
+  get selected() { return this.sel.size === 1 ? [...this.sel][0] : null; }, // the one selected clip, if it's only one
+  set selected(id) { this.sel = new Set(id ? [id] : []); },
+};
+export const picked = () => S.song.clips.filter(c => S.sel.has(c.id));
 
 export function blankSong(name = 'Untitled') {
   return { id: uid(), name, bpm: 100, tracks: [], clips: [], touched: Date.now() };
@@ -45,7 +50,7 @@ export function pushUndo(before) {
 export function edit(fn) { const before = snapshot(); const r = fn(S.song); pushUndo(before); return r; }
 export function changed() {
   S.song.touched = Date.now();
-  if (S.selected && !clipById(S.selected)) S.selected = null;
+  for (const id of S.sel) if (!clipById(id)) S.sel.delete(id);
   engine.sync(); store.saveSoon(); emit('change');
 }
 function travel(from, to) {

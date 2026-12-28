@@ -36,6 +36,8 @@ Without the server the left column still works, so the `web` folder can sit on a
 - **Piano and guitar** are the weakest parts of this AI model, especially piano. Vocals, drums and bass are strong.
 - Only use sounds you have the right to use. Downloading may be against a site's terms.
 - **Settings** (sliders button): interface size (automatic, small to extra large), track height, themes, grid, ruler, count-in, microphone, export defaults, storage, server.
+- **Several at once**: Shift-click clips or track names, drag a box across empty space (hold first on a phone), or Ctrl+A. Then move, copy, split, adjust or delete them together.
+- **Track order**: drag a track's name up or down (hold first on a phone).
 - **Projects** (song name, top left): keep several, rename, duplicate, delete, and save or open `.offcut` project files.
 - **Export**: the mix, separate tracks in a zip, one clip, or a project file. MP3, WAV, FLAC and AIFF everywhere; M4A and Opus where the browser can encode them. Bitrate, bit depth, sample rate, loudness target, range, fade and tags.
 
