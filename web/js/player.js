@@ -1,11 +1,15 @@
 // Play an instrument with your fingers, record it, or draw the notes in.
 import { S, engine, clipById, songEnd, clamp } from './core.js';
-import { INST, instOf, load, sound, renderPart, barsFor, chordsIn, strings, voicing, NAMES } from './instruments.js';
+import { INST, FAMILIES, instOf, load, sound, renderPart, barsFor, chordsIn, strings, voicing, NAMES } from './instruments.js';
 import { C, COLORS } from './theme.js';
 import { I } from './icons.js';
 import { ui as scale } from './settings.js';
-const mem = { inst: 'piano', key: 0, tidy: true, chords: false, oct: {} }, buzz = ms => navigator.vibrate?.(ms);
-const picker = id => `<div class="parts insts" role="group" aria-label="Instruments">${INST.map(i => `<button data-inst="${i.id}" class="${i.id === id ? 'on' : ''}" aria-pressed="${i.id === id}">${I[i.icon]}${i.name}</button>`).join('')}</div>`;
+const mem = { inst: 'piano', key: 0, tidy: true, chords: false, auto: '', oct: {} }, buzz = ms => navigator.vibrate?.(ms);
+const picker = id => `<div class="row pickrow"><select class="sel1 fam" aria-label="Kind of instrument">${FAMILIES.map((n, k) => `<option value="${k}" ${k === instOf(id).fam ? 'selected' : ''}>${n}</option>`).join('')}</select><div class="parts insts" role="group" aria-label="Instruments">${INST.map(i => `<button data-inst="${i.id}" ${i.fam === instOf(id).fam ? '' : 'hidden'} class="${i.id === id ? 'on' : ''}" aria-pressed="${i.id === id}">${I[i.icon]}${i.name}</button>`).join('')}</div></div>`;
+export const pickFamily = s => { const f = s.querySelector('.fam'); f.onchange = e => { e.stopPropagation(); s.querySelectorAll('.insts button').forEach(b => { b.hidden = instOf(b.dataset.inst).fam !== +f.value; }); s.querySelector('.insts').scrollLeft = 0; f.blur(); }; };
+export { picker };
+// Autoplay: hold a chord going in a rhythm. Each step is [beat, length, which notes, loudness].
+const AUTO = [['', 'Autoplay off'], ['pulse', 'Steady', [0, 1, 2, 3].map(t => [t, 0.9, 'c', t % 2 ? 0.6 : 0.74])], ['push', 'Pushing', [[0, 1.4, 'c', 0.78], [1.5, 0.9, 'c', 0.64], [2.5, 1.4, 'c', 0.7]]], ['updown', 'Up and down', [0, 1, 2, 3, 4, 3, 2, 1].map((k, i) => [i / 2, 0.9, k, i % 4 ? 0.62 : 0.76])], ['ripple', 'Ripple', Array.from({ length: 16 }, (_, i) => [i / 4, 0.5, [0, 1, 2, 3][i % 4], i % 4 ? 0.56 : 0.74])], ['boom', 'Bass then chord', [[0, 0.9, 0, 0.85], [1, 0.6, 'c', 0.6], [2, 0.9, 0, 0.78], [3, 0.6, 'c', 0.6]]], ['off', 'Offbeats', [0.5, 1.5, 2.5, 3.5].map(t => [t, 0.4, 'c', 0.7])]];
 const showPicked = s => { const r = s.querySelector('.insts'), b = r.querySelector('.on'); r.scrollLeft = b.offsetLeft - r.clientWidth / 2 + b.offsetWidth / 2; };
 const out = () => { engine.ready(); return engine.master.input; };
 const tidyNotes = (notes, g = 0.25) => notes.map(x => ({ ...x, t: Math.round(x.t / g) * g, d: Math.max(g, Math.round(x.d / g) * g) }));
@@ -17,14 +21,22 @@ export function openPlayer(ui, id = mem.inst) {
   const beat = () => Math.max(-9, (engine.now() - (engine.ctx.outputLatency || 0) - at) / (60 / S.song.bpm));
   function on(key, n, v, delay = 0) { off(key); const h = sound(engine.ctx, out(), inst.id, n, engine.ctx.currentTime + delay, null, v); if (!h) return; let x = null; if (notes) { const early = engine.ctx.currentTime < engine.base, b = early ? (engine.ctx.currentTime - engine.base) / (60 / S.song.bpm) : beat(); if (b > -0.3) { x = { n, t: Math.max(0, b + delay * S.song.bpm / 60), d: 0, v }; notes.push(x); } } held.set(key, { h, x }); }
   function off(key) { const k = held.get(key); if (!k) return; held.delete(key); k.h.stop(engine.ctx.currentTime); if (k.x) k.x.d = Math.max(0.1, beat() - k.x.t); }
-  const allOff = () => { for (const k of [...held.keys()]) off(k); };
+  const allOff = () => { hush(); for (const k of [...held.keys()]) off(k); };
+  let auto = null; const pace = () => 60 / S.song.bpm, autoBeat = () => (engine.ctx.currentTime - (notes ? engine.base : auto.t0)) / pace();
+  function hush() { if (!auto) return; const a = auto, b = autoBeat(); auto = null; clearInterval(a.iv); for (const v of a.voices) v?.kill(); light(a.el, false); if (notes) for (let i = notes.length - 1; i >= 0; i--) if (notes[i].auto) { if (notes[i].t > b) notes.splice(i, 1); else notes[i].d = Math.max(0.1, Math.min(notes[i].d, b - notes[i].t)); } }
+  function autoplay(ns, el) { // the same chord again stops it, another one takes over in time
+    ns = ns.filter(n => n != null).sort((a, b) => a - b); if (auto?.el === el) return hush(); if (auto) { light(auto.el, false); auto.el = el; auto.ns = ns; return light(el, true); }
+    auto = { ns, el, t0: engine.ctx.currentTime + 0.05, cur: 0, voices: [] }; auto.cur = Math.max(0, Math.ceil(autoBeat() * 4 - 0.5) / 4); light(el, true);
+    const step = () => { const a = auto, to = autoBeat() + 0.2, steps = AUTO.find(x => x[0] === mem.auto)?.[2]; if (!steps) return hush(); while (a.cur < to) { const lap = Math.floor(a.cur / 4 + 1e-6) * 4, end = Math.min(to, lap + 4); for (const [t, d, k, v] of steps) if (lap + t >= a.cur - 1e-6 && lap + t < end - 1e-6) { const go = k === 'c' ? a.ns : [a.ns[k % a.ns.length] + 12 * Math.floor(k / a.ns.length)]; go.forEach((n, i) => { const late = inst.strum && k === 'c' ? i * 0.014 : 0, at = (notes ? engine.base : a.t0) + (lap + t) * pace() + late; a.voices.push(sound(engine.ctx, out(), inst.id, n, Math.max(engine.ctx.currentTime, at), d * pace(), v)); if (notes) notes.push({ n, t: lap + t + late / pace(), d, v, auto: 1 }); }); } a.cur = end; } if (a.voices.length > 80) a.voices.splice(0, 40); };
+    step(); auto.iv = setInterval(step, 30);
+  }
   function begin() {
     const bar = 240 / S.song.bpm; at = Math.floor(engine.pos / bar + 0.02) * bar; notes = []; const bars = countIn(), wait = bar * bars; metroWas = engine.metro; if (at >= songEnd() - 0.05) engine.metro = true; engine.perf = true;
     engine.play(at, wait + 0.12); for (let i = 0; i < 4 * bars; i++) engine.click(engine.base - wait + i * bar / 4, i % 4 === 0); q('.insts').inert = q('.modes').inert = q('#draw').disabled = true; tick();
   }
   function end() {
     allOff(); stopBeat = beat(); const got = notes; notes = null; engine.perf = false; engine.metro = metroWas; engine.pause(); engine.pos = at; if (!got.length) { if (!dead) { build(); toast('No notes yet. Tap Record, wait for the count, then play.'); } return; }
-    const clean = mem.tidy ? tidyNotes(got) : got, part = { inst: inst.id, bpm: S.song.bpm, beats: barsFor(Math.max(...clean.map(x => x.t + 0.3), Math.min(stopBeat, Math.max(...clean.map(x => x.t + x.d))))), notes: clean }; ui.keep(part, at); if (!dead) close();
+    got.forEach(x => delete x.auto); const clean = mem.tidy ? tidyNotes(got) : got, part = { inst: inst.id, bpm: S.song.bpm, beats: barsFor(Math.max(...clean.map(x => x.t + 0.3), Math.min(stopBeat, Math.max(...clean.map(x => x.t + x.d))))), notes: clean }; ui.keep(part, at); if (!dead) close();
   }
   function tick() { raf = requestAnimationFrame(tick); const p = q('#perf'); if (!notes || !p) { cancelAnimationFrame(raf); return; } const b = (engine.ctx.currentTime - engine.base) / (60 / S.song.bpm); const t = b < 0 ? `Ready… ${Math.ceil(-b)}` : `Stop (${(b / 4 | 0) + 1}.${(b % 4 | 0) + 1})`; if (p.dataset.t !== t) { p.dataset.t = t; p.innerHTML = I.stop + t; p.classList.toggle('pulse', b >= 0); } }
   q('#perf').onclick = async () => { if (notes) return end(); await load(inst.id); begin(); };
@@ -33,12 +45,12 @@ export function openPlayer(ui, id = mem.inst) {
 
   async function build() {
     mem.inst = inst.id; engine.ready(); const p = q('#perf'); p.innerHTML = I.dot + 'Record'; p.classList.remove('pulse'); p.dataset.t = ''; q('.insts').inert = q('.modes').inert = q('#draw').disabled = false;
-    const chords = inst.chords && mem.chords; q('.modes').innerHTML = `${inst.chords ? `<div class="seg grow"><button data-m="0" class="${chords ? '' : 'on'}">Notes</button><button data-m="1" class="${chords ? 'on' : ''}">${inst.strum ? 'Strum' : 'Chords'}</button></div>` : ''}${chords ? `<label class="soft key">Key <select id="key" aria-label="Key">${NAMES.map((n, i) => `<option value="${i}" ${i === mem.key ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : inst.drums ? '' : `<div class="row octs"><button class="soft" data-o="-1" aria-label="Lower notes">Low</button><button class="soft" data-o="1" aria-label="Higher notes">High</button></div>`}<button class="soft ${mem.tidy ? 'on' : ''}" data-tidy aria-pressed="${mem.tidy}" aria-label="Tidy timing">Tidy</button>`;
+    const chords = inst.chords && mem.chords; q('.modes').innerHTML = `${inst.chords ? `<div class="seg grow"><button data-m="0" class="${chords ? '' : 'on'}">Notes</button><button data-m="1" class="${chords ? 'on' : ''}">${inst.strum ? 'Strum' : 'Chords'}</button></div>` : ''}${chords ? `<label class="soft key">Key <select id="key" aria-label="Key">${NAMES.map((n, i) => `<option value="${i}" ${i === mem.key ? 'selected' : ''}>${n}</option>`).join('')}</select></label><select id="auto" class="soft" aria-label="Autoplay">${AUTO.map(([v, n]) => `<option value="${v}" ${v === mem.auto ? 'selected' : ''}>${n}</option>`).join('')}</select>` : inst.drums ? '' : `<div class="row octs"><button class="soft" data-o="-1" aria-label="Lower notes">Low</button><button class="soft" data-o="1" aria-label="Higher notes">High</button></div>`}<button class="soft ${mem.tidy ? 'on' : ''}" data-tidy aria-pressed="${mem.tidy}" aria-label="Tidy timing">Tidy</button>`;
     field.className = ''; field.innerHTML = '<p class="wait">Tuning up…</p>'; const want = inst.id; try { await load(want); } catch { if (want === inst.id && !dead) field.innerHTML = '<p class="wait">Couldn’t load this sound. Check your connection and pick it again.</p>'; return; } if (dead || want !== inst.id) return;
     if (inst.drums) drums(); else if (chords) inst.strum ? strum() : pads(); else keys();
   }
   q('.modes').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.m) mem.chords = b.dataset.m === '1'; else if (b.dataset.o) mem.oct[inst.id] = clamp(oct() + +b.dataset.o, 1, 6); else mem.tidy = !mem.tidy; allOff(); build(); };
-  q('.modes').onchange = e => { mem.key = +e.target.value; build(); };
+  q('.modes').onchange = e => { if (e.target.id === 'auto') { hush(); mem.auto = e.target.value; e.target.blur(); if (mem.auto) toast('Tap a chord to start it, and again to stop.'); return; } mem.key = +e.target.value; build(); };
   // Every finger is followed on its own, and sliding moves to the next key.
   function touch(el, find, press, release) {
     const fingers = new Map(), at = e => { const r = el.getBoundingClientRect(); return find(e.clientX - r.left, e.clientY - r.top, r); };
@@ -56,18 +68,18 @@ export function openPlayer(ui, id = mem.inst) {
   }
   const grid = (items, cls) => { field.className = cls; field.innerHTML = items.map((t, i) => `<div class="pad" data-i="${i}" style="--k:var(--k${i % 8})">${t}</div>`).join(''); const el = [...field.children]; return { el, find: (x, y) => { const f = field.getBoundingClientRect(), i = el.findIndex(d => { const r = d.getBoundingClientRect(); return x >= r.left - f.left && x <= r.right - f.left && y >= r.top - f.top && y <= r.bottom - f.top; }); return i < 0 ? null : { id: i }; } }; };
   function drums() { const g = grid(inst.drums, 'pads three'); touch(field, g.find, (h, p) => { const k = p + ':' + Math.random(); on(k, h.id, 0.9); light(g.el[h.id], true); buzz(8); setTimeout(() => { off(k); light(g.el[h.id], false); }, 110); }, () => {}); }
-  function pads() { const ch = chordsIn(mem.key), g = grid(ch.map(c => c.name), 'pads two'); touch(field, g.find, (h, p) => { voicing(ch[h.id], oct()).forEach((n, i) => on(p + ':' + i, n, 0.68)); light(g.el[h.id], true); buzz(8); }, (h, p) => { for (let i = 0; i < 6; i++) off(p + ':' + i); light(g.el[h.id], false); }); }
+  function pads() { const ch = chordsIn(mem.key), g = grid(ch.map(c => c.name), 'pads two'); touch(field, g.find, (h, p) => { if (mem.auto) return autoplay(voicing(ch[h.id], oct()), g.el[h.id]); voicing(ch[h.id], oct()).forEach((n, i) => on(p + ':' + i, n, 0.68)); light(g.el[h.id], true); buzz(8); }, (h, p) => { for (let i = 0; i < 6; i++) off(p + ':' + i); if (!mem.auto) light(g.el[h.id], false); }); }
   function strum() {
     const ch = chordsIn(mem.key); chord ??= 0; field.className = 'strum'; field.innerHTML = `<div class="pads four">${ch.map((c, i) => `<button class="pad" data-c="${i}" style="--k:var(--k${i})">${c.name}</button>`).join('')}</div><canvas aria-label="Six guitar strings. Swipe across them to strum."></canvas><p>Pick a chord, then swipe across the strings.</p>`;
     const cv = field.querySelector('canvas'), g = cv.getContext('2d'), r = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight, ring = Array(6).fill(-9e9), y = i => H * (i + 0.7) / 6.4; cv.width = W * r; cv.height = H * r; let shape;
     const set = i => { chord = i; shape = strings(ch[i]); field.querySelectorAll('.pad').forEach((b, j) => { b.classList.toggle('down', j === i); b.setAttribute('aria-pressed', j === i); }); }; set(chord);
     const pluck = (i, v, delay = 0) => { if (shape[i] == null) return; on('s' + i, shape[i], v, delay); ring[i] = performance.now() + delay * 1000; };
-    field.querySelector('.pads').onpointerdown = e => { const b = e.target.closest('.pad'); if (!b) return; engine.ready(); set(+b.dataset.c); buzz(8); for (let i = 0; i < 6; i++) pluck(i, 0.72, i * 0.022); };
+    field.querySelector('.pads').onpointerdown = e => { const b = e.target.closest('.pad'); if (!b) return; engine.ready(); set(+b.dataset.c); buzz(8); if (mem.auto) { autoplay(shape, b); return; } for (let i = 0; i < 6; i++) pluck(i, 0.72, i * 0.022); };
     let last = null; cv.ontouchstart = e => e.preventDefault(); cv.onpointerdown = e => { engine.ready(); cv.setPointerCapture(e.pointerId); last = e.offsetY; for (let i = 0; i < 6; i++) if (Math.abs(y(i) - last) < 12) pluck(i, 0.8); };
     cv.onpointermove = e => { if (last === null) return; const a = last, b = e.offsetY, v = clamp(0.55 + Math.abs(b - a) / 60, 0.55, 0.95); for (const i of b > a ? [0, 1, 2, 3, 4, 5] : [5, 4, 3, 2, 1, 0]) if ((y(i) - a) * (y(i) - b) < 0) { pluck(i, v); buzz(4); } last = b; }; cv.onpointerup = cv.onpointercancel = () => { last = null; };
     const draw = t => { if (!cv.isConnected) return; requestAnimationFrame(draw); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, W, H); for (let i = 0; i < 6; i++) { const age = (t - ring[i]) / 1000, amp = age < 0 ? 0 : 7 * Math.exp(-age * 2.6); g.globalAlpha = shape[i] == null ? 0.25 : 1; g.strokeStyle = amp > 0.4 ? COLORS[chord % 8] : C.ink; g.lineWidth = 4.5 - i * 0.6; g.beginPath(); for (let x = 0; x <= W; x += 8) { const yy = y(i) + Math.sin(x / W * Math.PI * 3) * Math.sin(t / 9 + i) * amp * Math.sin(Math.PI * x / W); x ? g.lineTo(x, yy) : g.moveTo(x, yy); } g.stroke(); } g.globalAlpha = 1; }; requestAnimationFrame(draw);
   }
-  build(); showPicked(s);
+  pickFamily(s); build(); showPicked(s);
 }
 
 // ---------- Note editor ----------
@@ -104,5 +116,5 @@ export function openEditor(ui, clipId, fresh) {
   s.onclick = async e => { const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.inst) { const was = inst(); if (b.dataset.inst === part.inst) return; halt(); part.inst = b.dataset.inst; if (!!was.drums !== !!inst().drums) part.notes = []; s.querySelectorAll('.insts button').forEach(x => x.classList.toggle('on', x === b)); size(); center(); bound(); words(); load(part.inst).catch(() => ui.toast('Couldn’t load that sound.')); }
     else if (b.dataset.b) { const n = clamp(part.beats + +b.dataset.b, 4, 64); part.beats = n; part.notes = part.notes.filter(x => x.t < n); size(); words(); } else if (b.id === 'tidy') { part.notes = tidyNotes(part.notes).filter(x => x.t < part.beats); ui.toast('Notes moved onto the beat.'); } else if (b.id === 'wipe') part.notes = []; else if (b.id === 'hear') hear(); else if (b.id === 'done') { if (!part.notes.length) return ui.toast('Tap the grid to add some notes first.'); close(); } };
-  halt(); words(); showPicked(s); raf = requestAnimationFrame(draw); load(part.inst).catch(() => ui.toast('Couldn’t load that sound.'));
+  pickFamily(s); halt(); words(); showPicked(s); raf = requestAnimationFrame(draw); load(part.inst).catch(() => ui.toast('Couldn’t load that sound.'));
 }

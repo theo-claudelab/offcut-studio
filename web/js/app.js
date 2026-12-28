@@ -1,12 +1,14 @@
-import { S, bus, on, emit, engine, store, edit, undo, redo, pushUndo, snapshot, changed, use, blankSong, makeTrack, makeClip, addBuffer, buffers, clipById, trackById, songEnd, picked, stretching, clamp, uid, computePeaks, colorOf, PEAK_RATE, decode, sliceBuffer, renderSong, toWav, COLORS } from './core.js';
+import { S, bus, on, emit, engine, store, edit, undo, redo, pushUndo, snapshot, changed, use, blankSong, makeTrack, makeClip, addBuffer, FLAT, buffers, clipById, trackById, songEnd, laid, roundOf, picked, stretching, clamp, uid, computePeaks, colorOf, PEAK_RATE, decode, sliceBuffer, renderSong, toWav, COLORS } from './core.js';
 import { I } from './icons.js';
 import { initTimeline, frame, view, fit, pop, reveal, showTrack, scrollBy, redraw, zoomTo, fades, LANE, HEAD, RULER } from './timeline.js';
 import { openTrimmer, clock } from './trimmer.js';
 import { server, checkServer, importLink, importUpload, cutRemote, aiStems, quickStems, UserError } from './api.js';
 import { loadDemo } from './demo.js';
 import { C, applyTheme } from './theme.js';
-import { openPlayer, openEditor } from './player.js';
-import { renderPart, instOf, files } from './instruments.js';
+import { openPlayer, openEditor, picker, pickFamily } from './player.js';
+import { openLoops, openDrummer } from './loops.js';
+import { openSpace } from './spacepage.js';
+import { load, sound, renderPart, instOf, files } from './instruments.js';
 import { home, linkServer, unlinkServer } from './api.js';
 import { set, put, calm, watch, ui as scale } from './settings.js';
 import { setup, projectsPage, exportPage, settingsPage, saveProjectFile, openProjectFile, GRIDS } from './pages.js';
@@ -80,10 +82,12 @@ function addSheet() {
     <button class="pick" data-add="link"><i data-i="link"></i><span><b>Paste a link</b>YouTube, TikTok, Instagram, SoundCloud</span></button>
     <button class="pick" data-add="play"><i data-i="piano"></i><span><b>Play an instrument</b>Piano, guitar, drums and more</span></button>
     <button class="pick" data-add="file"><i data-i="film"></i><span><b>Open a file</b>Video, audio or an Offcut project</span></button>
-    <button class="pick" data-add="mic"><i data-i="mic"></i><span><b>Record your voice</b>Lands on its own track</span></button>`);
+    <button class="pick" data-add="mic"><i data-i="mic"></i><span><b>Record your voice</b>Lands on its own track</span></button>
+    <button class="pick" data-add="loops"><i data-i="blocks"></i><span><b>Loops</b>Ready-made beats, bass lines and melodies</span></button>
+    <button class="pick" data-add="drummer"><i data-i="drums"></i><span><b>Drummer</b>Plays a beat the way you ask</span></button>`);
   s.onclick = e => { const b = e.target.closest('[data-add]'); if (b) add(b.dataset.add); };
 }
-function add(kind) { if (kind === 'play') openPlayer(playUI); if (kind === 'link') linkSheet(); if (kind === 'file') $('#file').click(); if (kind === 'mic') { closeSheet(); setTimeout(record, 200); } }
+function add(kind) { if (kind === 'loops') openLoops(playUI); if (kind === 'drummer') openDrummer(playUI); if (kind === 'play') openPlayer(playUI); if (kind === 'link') linkSheet(); if (kind === 'file') $('#file').click(); if (kind === 'mic') { closeSheet(); setTimeout(record, 200); } }
 async function linkSheet(url = '', error = '') {
   const s = sheet(`<h2>Paste a link</h2><input id="url" type="url" inputmode="url" autocomplete="off" placeholder="https://…" aria-label="Link to a video or song" autofocus><p class="err" role="alert"></p><button class="go">Get the sound</button><p>You’ll choose which pieces to keep next. Use sounds you have the right to use.</p>`);
   const i = s.querySelector('input'), go = s.querySelector('.go'), err = s.querySelector('.err'); i.value = url; err.textContent = error; err.hidden = !error; i.focus();
@@ -160,7 +164,7 @@ function stopRec() {
 // ---------- Clip tools ----------
 const sel = () => clipById(S.selected), several = n => `${n} clips`;
 const unpick = () => { view.many = false; S.selected = null; emit('select'); };
-const TOOLS = [['grid', 'Notes', 'notes'], ['split', 'Split', 'split'], ['stems', 'Stems', 'stems'], ['tune', 'Adjust', 'adjust'], ['copy', 'Copy', 'copy'], ['trash', 'Delete', 'del'], ['pick', 'Select', 'many']];
+const TOOLS = [['grid', 'Notes', 'notes'], ['split', 'Split', 'split'], ['stems', 'Stems', 'stems'], ['tune', 'Adjust', 'adjust'], ['swap', 'Sound', 'swap'], ['loop', 'Loop', 'loop'], ['copy', 'Copy', 'copy'], ['trash', 'Delete', 'del'], ['pick', 'Select', 'many']];
 $('#clipbar').innerHTML = TOOLS.map(([i, n, a]) => `<button data-a="${a}">${I[i]}${n}</button>`).join('');
 $('#clipbar').prepend(el('<b id="howmany" hidden></b>'));
 // The switch that lets speed change without the sound getting higher or lower.
@@ -203,23 +207,49 @@ const act = {
     s.querySelector('#off').onclick = () => { edit(() => { live().muted = !live().muted; }); closeSheet(); };
   },
   stems: () => stemSheet(),
+  loop: () => loopSheet(sel()?.track || picked()[0].track),
+  swap: () => swapSheet(sel()?.track || picked()[0].track),
 };
+// Repeating a whole track
+function loopSheet(id) {
+  const t = trackById(id), r = roundOf(S.song, id); if (!r) return toast('Add a clip to this track first, then loop it.');
+  const s = sheet('<h2>Loop track</h2><p id="lwho"></p><div class="seg" id="lmode"><button data-l="0">Off</button><button data-l="n">Set number</button><button data-l="-1">To the end</button></div><div class="row" id="ltimes"><button class="soft" data-by="-1" aria-label="Fewer">−</button><b class="grow" style="text-align:center"></b><button class="soft" data-by="1" aria-label="More">+</button></div><button class="soft" id="lreal">Turn the repeats into clips</button>');
+  const q = x => s.querySelector(x), show = () => { const l = trackById(id)?.loop || 0, extra = laid(S.song, id).filter(c => c.ghost).length; s.querySelectorAll('#lmode button').forEach(b => { const on = b.dataset.l === (l > 1 ? 'n' : String(l)); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); q('#ltimes').hidden = l < 2; q('#ltimes b').textContent = `Plays ${l} times`; q('#lreal').hidden = !extra;
+    q('#lwho').textContent = l < 0 && !extra ? `${t.name} is already as long as the song, so there’s nothing to fill. Pick a set number instead.` : `Repeats everything on ${t.name}. Change the original and every repeat follows.`; };
+  const put = v => { edit(() => { const x = trackById(id); if (v) x.loop = v; else delete x.loop; }); show(); };
+  s.onclick = e => { const b = e.target.closest('button'); if (!b) return; const l = trackById(id)?.loop || 0; if (b.dataset.l) put(b.dataset.l === 'n' ? (l > 1 ? l : 4) : +b.dataset.l); else if (b.dataset.by) put(clamp(l + +b.dataset.by, 2, 64)); else if (b.id === 'lreal') { const all = laid(S.song, id).filter(c => c.ghost); edit(x => { for (const { ghost, ...c } of all) x.clips.push({ ...c, id: uid() }); delete trackById(id).loop; }); closeSheet(); toast(`${all.length} new clip${all.length > 1 ? 's' : ''} you can move and edit.`); } }; show();
+}
+// Another instrument for notes already on a track
+function swapSheet(id) {
+  const mine = () => S.song.clips.filter(c => c.track === id && c.part), t = trackById(id), now = mine()[0]?.part.inst; if (!now) return toast('Only tracks made with an instrument can change sound.'); const drums = !!instOf(now).drums, many = new Set(mine().map(c => c.part.inst)).size > 1; let busy = 0;
+  const s = sheet(`<h2>Change instrument</h2><p id="swho"></p>${picker(now)}<p id="snote" role="status"></p>`, { cls: 'swap' }), note = s.querySelector('#snote'); s.querySelector('#swho').textContent = `Every note on ${t.name} stays the same.`; pickFamily(s);
+  s.querySelectorAll('.insts button').forEach(b => { if (!!instOf(b.dataset.inst).drums !== drums) b.remove(); }); [...s.querySelector('.fam').options].forEach(o => { if ((o.value === '7') !== drums) o.remove(); }); s.querySelector('.fam').hidden = drums;
+  s.onclick = async e => { const b = e.target.closest('[data-inst]'); if (!b) return; const inst = b.dataset.inst, turn = ++busy; if (mine().every(c => c.part.inst === inst)) return; note.textContent = 'Changing…';
+    try {
+      await load(inst); const made = new Map(); for (const c of mine()) if (!made.has(c.buf)) { made.set(c.buf, await renderPart({ ...c.part, inst })); if (turn !== busy) return; } const ids = new Map([...made].map(([k, v]) => [k, addBuffer(v)]));
+      edit(() => { const t = trackById(id); if (!t) return; for (const c of mine()) if (ids.has(c.buf)) { if (c.name === instOf(c.part.inst).name) c.name = instOf(inst).name; if (t.name === instOf(c.part.inst).name) t.name = instOf(inst).name; c.buf = ids.get(c.buf); c.part = { ...c.part, inst }; } t.inst = inst; });
+      if (!s.isConnected) return; s.querySelectorAll('.insts button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); }); note.textContent = `Now playing on ${instOf(inst).name}.`;
+      if (!engine.playing) { const c = mine()[0], first = c.part.notes.slice().sort((a, z) => a.t - z.t).slice(0, 6), spb = 60 / S.song.bpm; engine.ready(); if (first.length) for (const x of first) if (x.t - first[0].t < 3) sound(engine.ctx, engine.master.input, inst, x.n, engine.ctx.currentTime + 0.05 + (x.t - first[0].t) * spb, x.d * spb, x.v); }
+    } catch (err) { console.error(err); if (turn === busy) note.textContent = 'Couldn’t load that sound. Check your connection and try again.'; } };
+  if (many) note.textContent = 'This track uses more than one instrument. Picking one here changes them all.';
+}
 // Right-click menus
 function menuAt(kind, x, y) {
   if (engine.rec) return; openFrom(x, y); if (kind !== 'clip') return addSheet();
-  const s = sheet(`<div class="menu">${TOOLS.filter(([, , a]) => a !== 'many' && (a !== 'notes' || sel()?.part) && (a !== 'stems' || sel())).map(([i, n, a]) => (a === 'del' ? `<button data-a="off">${I.stop}${picked().every(c => c.muted) ? 'Turn on' : 'Turn off'}</button>` : '') + `<button data-a="${a}">${I[i]}${n}</button>`).join('')}</div>`, { cls: 'pop' });
+  const s = sheet(`<div class="menu">${TOOLS.filter(([, , a]) => a !== 'many' && (a !== 'notes' || sel()?.part) && (a !== 'swap' || oneTrack()?.part) && (a !== 'loop' || oneTrack()) && (a !== 'stems' || sel())).map(([i, n, a]) => (a === 'del' ? `<button data-a="off">${I.stop}${picked().every(c => c.muted) ? 'Turn on' : 'Turn off'}</button>` : '') + `<button data-a="${a}">${I[i]}${n}</button>`).join('')}</div>`, { cls: 'pop' });
   s.onclick = e => { const a = e.target.closest('button')?.dataset.a; if (!a) return; openFrom(x, y); closeSheet(); if (a === 'off') { const v = !picked().every(c => c.muted); edit(() => { for (const c of picked()) c.muted = v; }); } else act[a](); };
 }
 $('#clipbar').onclick = e => { const b = e.target.closest('button'); if (b && (S.sel.size || view.many)) act[b.dataset.a](); };
 
 // ---------- Stem splitter ----------
-const playUI = { sheet, close: closeSheet, toast, countIn: () => set.count, keep: keepPart };
+const oneTrack = () => { const c = picked(); return c.length && c.every(x => x.track === c[0].track) ? c.find(x => x.part) || c[0] : null; };
+const playUI = { slider, fill, toggle: () => toggle(), sheet, close: closeSheet, toast, countIn: () => set.count, keep: keepPart };
 // Turns played or drawn notes into a clip. The notes stay with it, so it can be edited later.
-async function keepPart(part, at, clipId) {
+async function keepPart(part, at, clipId, title) {
   try {
     const b = await renderPart(part), secs = part.beats * 60 / part.bpm, old = clipId && clipById(clipId); let id = clipId;
     if (old) edit(() => { const grew = Math.abs(old.dur * old.rate - old.part.beats * 60 / old.part.bpm) < 0.05; old.buf = addBuffer(b); if (old.part.inst !== part.inst) old.name = instOf(part.inst).name; old.part = part; old.dur = grew ? secs / old.rate : Math.min(old.dur, Math.max(0.05, (b.duration - old.off) / old.rate)); if (old.off >= b.duration) { old.off = 0; old.dur = secs / old.rate; } fades(old); });
-    else edit(song => { const name = instOf(part.inst).name; let t = song.tracks.find(t => t.inst === part.inst && !song.clips.some(c => c.track === t.id && c.start < at + secs - 0.01 && c.start + c.dur > at + 0.01)); if (!t) { t = makeTrack(name, { inst: part.inst }); song.tracks.push(t); } const c = makeClip(t.id, addBuffer(b), { name, start: at, dur: secs, part }); song.clips.push(c); id = c.id; });
+    else edit(song => { const kind = instOf(part.inst).name, name = title || kind; let t = song.tracks.find(t => t.inst === part.inst && !song.clips.some(c => c.track === t.id && c.start < at + secs - 0.01 && c.start + c.dur > at + 0.01)); if (!t) { t = makeTrack(kind, { inst: part.inst }); song.tracks.push(t); } const c = makeClip(t.id, addBuffer(b), { name, start: at, dur: secs, part }); song.clips.push(c); id = c.id; });
     engine.pos = clipById(id).start; emit('seek'); S.selected = id; emit('select'); showTrack(clipById(id).track); if (songEnd() * view.pps > innerWidth * 6) fit(); reveal(clipById(id).start); pop([id]);
   } catch (e) { console.error(e); toast('Couldn’t turn those notes into sound. Check your connection and try again.'); }
 }
@@ -259,23 +289,27 @@ async function splitStems(id, ai, keep, join) {
     if (join) { const f = items[0].buffer, m = new AudioBuffer({ length: f.length, numberOfChannels: 2, sampleRate: f.sampleRate }); for (let ch = 0; ch < 2; ch++) { const d = m.getChannelData(ch); for (const it of items) { const x = it.buffer.getChannelData(Math.min(ch, it.buffer.numberOfChannels - 1)); for (let i = 0; i < d.length && i < x.length; i++) d[i] += x[i]; } } items = [{ name: keep.includes('vocals') ? c.name + ' remix' : c.name + ' instrumental', buffer: m }]; }
     const ids = []; edit(song => {
       const src = clipById(id), i = song.tracks.findIndex(t => t.id === src.track), base = song.tracks[i]; src.muted = true;
-      items.forEach((it, k) => { const t = makeTrack(it.name, { vol: base.vol, pan: base.pan, fx: { ...base.fx }, ...(it.ci !== undefined && { ci: it.ci }) }); song.tracks.splice(i + 1 + k, 0, t); const n = { ...src, id: uid(), track: t.id, name: it.name, muted: false, buf: addBuffer(it.buffer), off: 0 }; delete n.part; n.dur = Math.min(src.dur, it.buffer.duration / src.rate); song.clips.push(n); ids.push(n.id); });
+      items.forEach((it, k) => { const t = makeTrack(it.name, { vol: base.vol, pan: base.pan, fx: { ...base.fx }, ...(base.space && { space: { ...base.space } }), ...(it.ci !== undefined && { ci: it.ci }) }); song.tracks.splice(i + 1 + k, 0, t); const n = { ...src, id: uid(), track: t.id, name: it.name, muted: false, buf: addBuffer(it.buffer), off: 0 }; delete n.part; n.dur = Math.min(src.dur, it.buffer.duration / src.rate); song.clips.push(n); ids.push(n.id); });
     });
     closeSheet(); S.selected = ids[0]; emit('select'); showTrack(clipById(ids.at(-1)).track); pop(ids); toast('Done. The original is turned off, not deleted.');
   } catch (e) { const m = oops(e); if (m && !w.signal.aborted) { closeSheet(); toast(m); } }
 }
 
 // ---------- Mixer ----------
+const sweep = v => Math.abs(v) < 0.02 ? 'Off' : v < 0 ? 'Muffled ' + Math.round(-v * 100) : 'Thin ' + Math.round(v * 100);
+const PRESETS = [['Clean', {}], ['Clear voice', { low: -5, mid: 2, high: 4, reverb: 0.12 }], ['Warm radio voice', { low: 4, mid: 1, high: -2, drive: 0.12 }], ['Big stage', { reverb: 0.5, echo: 0.22, high: 2 }], ['Dreamy', { reverb: 0.6, echo: 0.35, chorus: 0.55, high: -3 }], ['Phone call', { drive: 0.4, tone: 0.62, high: -12, mid: 6 }], ['Underwater', { tone: -0.68, chorus: 0.5, reverb: 0.3 }], ['Slapback', { echo: 0.45, drive: 0.1, high: 2 }], ['Crunchy guitar', { drive: 0.45, mid: 3, low: -2 }], ['Heavy guitar', { drive: 0.85, mid: -3, low: 4, high: 2 }], ['Wide shimmer', { chorus: 0.8, reverb: 0.3, high: 3 }], ['Punchy drums', { low: 5, mid: -3, high: 4, drive: 0.15 }], ['Lo-fi', { tone: -0.35, drive: 0.25, chorus: 0.3, low: 2 }]];
 function mixer(openId) {
   if (!S.song.tracks.length) return toast('Add a sound first, then mix it here.');
   const s = sheet(''); let open = openId;
-  const ui = () => { s.innerHTML = '<h2>Mixer</h2>' + S.song.tracks.map(t => `<section class="tr" data-t="${t.id}" style="--c:${colorOf(t)}"><div class="row"><span class="dot"></span><b class="grow"></b><div class="ms row" style="gap:6px"><button class="m ${t.mute ? 'on' : ''}" aria-pressed="${t.mute}" aria-label="Mute">M</button><button class="s ${t.solo ? 'on' : ''}" aria-pressed="${t.solo}" aria-label="Solo">S</button></div><button class="soft fx ${open === t.id ? 'on' : ''}" aria-expanded="${open === t.id}">Effects</button></div>
-      ${slider('vol', 'Volume', 0, 1.2, 0.01, t.vol, pct(t.vol))}${open === t.id ? slider('pan', 'Left/right', -1, 1, 0.02, t.pan, side(t.pan)) + slider('reverb', 'Reverb', 0, 1, 0.01, t.fx.reverb, pct(t.fx.reverb)) + slider('echo', 'Echo', 0, 1, 0.01, t.fx.echo, pct(t.fx.echo)) + slider('low', 'Bass', -15, 15, 1, t.fx.low, db(t.fx.low)) + slider('mid', 'Middle', -15, 15, 1, t.fx.mid, db(t.fx.mid)) + slider('high', 'Treble', -15, 15, 1, t.fx.high, db(t.fx.high)) + `<div class="dots" role="group" aria-label="Track color">${COLORS.map((c, i) => `<button data-ci="${i}" style="--k:${c}" class="${i === t.ci % 8 ? 'on' : ''}" aria-label="Color ${i + 1}"></button>`).join('')}</div><div class="row"><input type="text" class="tn" maxlength="40" aria-label="Track name"><button class="soft del">Delete track</button></div><div class="row"><button class="soft grow up">Move up</button><button class="soft grow dn">Move down</button></div>` : ''}</section>`).join('');
+  const ui = () => { s.innerHTML = `<div class="row"><h2 class="grow">Mixer</h2><button class="soft tospace">${I.space}Space</button></div>` + S.song.tracks.map(t => `<section class="tr" data-t="${t.id}" style="--c:${colorOf(t)}"><div class="row"><span class="dot"></span><b class="grow"></b><div class="ms row" style="gap:6px"><button class="m ${t.mute ? 'on' : ''}" aria-pressed="${t.mute}" aria-label="Mute">M</button><button class="s ${t.solo ? 'on' : ''}" aria-pressed="${t.solo}" aria-label="Solo">S</button></div><button class="soft fx ${open === t.id ? 'on' : ''}" aria-expanded="${open === t.id}">Effects</button></div>
+      ${slider('vol', 'Volume', 0, 1.2, 0.01, t.vol, pct(t.vol))}${open === t.id ? (t.space ? '<div class="row"><span class="grow">Placed around your head</span><button class="soft tospace">Move it</button></div>' : slider('pan', 'Left/right', -1, 1, 0.02, t.pan, side(t.pan))) + `<label class="sl two"><span>Preset</span><select class="sel1 pre"><option value="">Choose a sound</option>${PRESETS.map(([n], i) => `<option value="${i}">${n}</option>`).join('')}</select></label>` + slider('reverb', 'Reverb', 0, 1, 0.01, t.fx.reverb, pct(t.fx.reverb)) + slider('echo', 'Echo', 0, 1, 0.01, t.fx.echo, pct(t.fx.echo)) + slider('low', 'Bass', -15, 15, 1, t.fx.low, db(t.fx.low)) + slider('mid', 'Middle', -15, 15, 1, t.fx.mid, db(t.fx.mid)) + slider('high', 'Treble', -15, 15, 1, t.fx.high, db(t.fx.high)) + slider('drive', 'Grit', 0, 1, 0.01, t.fx.drive || 0, pct(t.fx.drive || 0)) + slider('chorus', 'Chorus', 0, 1, 0.01, t.fx.chorus || 0, pct(t.fx.chorus || 0)) + slider('tone', 'Filter', -1, 1, 0.02, t.fx.tone || 0, sweep(t.fx.tone || 0)) + `<div class="dots" role="group" aria-label="Track color">${COLORS.map((c, i) => `<button data-ci="${i}" style="--k:${c}" class="${i === t.ci % 8 ? 'on' : ''}" aria-label="Color ${i + 1}"></button>`).join('')}</div><div class="row"><input type="text" class="tn" maxlength="40" aria-label="Track name"><button class="soft del">Delete track</button></div><div class="row"><button class="soft grow up">Move up</button><button class="soft grow dn">Move down</button></div><div class="row"><button class="soft grow looped ${t.loop ? 'on' : ''}">Loop track</button>${S.song.clips.some(c => c.track === t.id && c.part) ? '<button class="soft grow swapit">Change instrument</button>' : ''}</div>` : ''}</section>`).join('');
     s.querySelectorAll('.tr').forEach(r => { const t = trackById(r.dataset.t); r.querySelector('b').textContent = t.name; r.querySelectorAll('input').forEach(i => { i.id = ''; i.style.setProperty('--c', colorOf(t)); }); const n = r.querySelector('.tn'); if (n) n.value = t.name; }); fills(s); };
   ui(); if (openId) s.querySelector(`[data-t="${openId}"]`)?.scrollIntoView({ block: 'nearest' });
-  bindSliders(s, (k, v, i) => { const t = trackById(i.closest('.tr').dataset.t); if (k in t.fx) t.fx[k] = v; else t[k] = v; engine.applyMix(); }, (k, v) => k === 'pan' ? side(v) : ['low', 'mid', 'high'].includes(k) ? db(v) : pct(v));
+  bindSliders(s, (k, v, i) => { const t = trackById(i.closest('.tr').dataset.t); if (k === 'vol' || k === 'pan') t[k] = v; else t.fx[k] = v; engine.applyMix(); }, (k, v) => k === 'tone' ? sweep(v) : k === 'pan' ? side(v) : ['low', 'mid', 'high'].includes(k) ? db(v) : pct(v));
+  s.addEventListener('change', e => { if (e.target.classList.contains('pre') && e.target.value) { const t = trackById(e.target.closest('.tr').dataset.t); edit(() => { t.fx = { ...FLAT, ...PRESETS[e.target.value][1] }; }); ui(); const again = s.querySelector('.pre'); again.value = e.target.value; again.focus(); } });
   s.addEventListener('change', e => { if (e.target.classList.contains('tn')) { const t = trackById(e.target.closest('.tr').dataset.t); edit(() => { t.name = e.target.value.trim() || 'Track'; }); ui(); } });
-  s.onclick = e => { const b = e.target.closest('button'); if (!b) return; const id = b.closest('.tr').dataset.t, t = trackById(id);
+  s.onclick = e => { const b = e.target.closest('button'); if (!b) return; const id = b.closest('.tr')?.dataset.t, t = trackById(id);
+    if (b.classList.contains('tospace')) return openSpace(playUI, id); if (b.classList.contains('looped')) return loopSheet(id); if (b.classList.contains('swapit')) return swapSheet(id);
     if (b.dataset.ci) edit(() => { t.ci = +b.dataset.ci; }); else if (b.classList.contains('m')) edit(() => { t.mute = !t.mute; }); else if (b.classList.contains('s')) edit(() => { t.solo = !t.solo; }); else if (b.classList.contains('fx')) open = open === id ? null : id; else if (b.classList.contains('up') || b.classList.contains('dn')) shiftTrack(id, b.classList.contains('up') ? -1 : 1);
     else if (b.classList.contains('del')) { edit(x => { x.tracks = x.tracks.filter(y => y.id !== id); x.clips = x.clips.filter(c => c.track !== id); }); emit('select'); if (!S.song.tracks.length) return closeSheet(); toast('Track deleted. Undo brings it back.'); } ui(); };
 }
@@ -338,8 +372,8 @@ function recolor() { applyTheme(true); heads(); status(); redraw(); }
 // ---------- Main screen ----------
 function heads() {
   const h = $('#heads'), anySolo = S.song.tracks.some(t => t.solo);
-  h.innerHTML = S.song.tracks.map(t => `<div class="head ${t.mute || (anySolo && !t.solo) ? 'quiet' : ''} ${tsel.has(t.id) ? 'chosen' : ''}" data-t="${t.id}" style="--c:${colorOf(t)}"><div><span class="lv"></span><button class="nm" title="Drag to reorder"></button><div class="ms"><button class="m ${t.mute ? 'on' : ''}" aria-pressed="${t.mute}">M</button><button class="s ${t.solo ? 'on' : ''}" aria-pressed="${t.solo}">S</button></div><input type="range" min="0" max="1.2" step="0.01" value="${t.vol}" style="--p:${t.vol / 1.2 * 100}%;--c:${colorOf(t)}"></div></div>`).join('');
-  [...h.children].forEach((d, i) => { const t = S.song.tracks[i], n = d.querySelector('.nm'); n.textContent = t.name; n.setAttribute('aria-label', `${t.name}, open mixer. Alt and up or down arrow moves this track`); d.querySelector('.m').setAttribute('aria-label', `Mute ${t.name}`); d.querySelector('.s').setAttribute('aria-label', `Solo ${t.name}`); d.querySelector('input').setAttribute('aria-label', `Volume of ${t.name}`); });
+  h.innerHTML = S.song.tracks.map(t => `<div class="head ${t.mute || (anySolo && !t.solo) ? 'quiet' : ''} ${tsel.has(t.id) ? 'chosen' : ''}" data-t="${t.id}" style="--c:${colorOf(t)}"><div><span class="lv"></span><button class="nm" title="Drag to reorder"></button><div class="ms"><button class="m ${t.mute ? 'on' : ''}" aria-pressed="${t.mute}">M</button><button class="s ${t.solo ? 'on' : ''}" aria-pressed="${t.solo}">S</button><button class="l ${t.loop ? 'on' : ''}" title="Loop track">${I.loop}</button></div><input type="range" min="0" max="1.2" step="0.01" value="${t.vol}" style="--p:${t.vol / 1.2 * 100}%;--c:${colorOf(t)}"></div></div>`).join('');
+  [...h.children].forEach((d, i) => { const t = S.song.tracks[i], n = d.querySelector('.nm'); n.textContent = t.name; n.setAttribute('aria-label', `${t.name}, open mixer. Alt and up or down arrow moves this track`); d.querySelector('.m').setAttribute('aria-label', `Mute ${t.name}`); d.querySelector('.s').setAttribute('aria-label', `Solo ${t.name}`); d.querySelector('.l').setAttribute('aria-label', `Loop ${t.name}`); d.querySelector('input').setAttribute('aria-label', `Volume of ${t.name}`); });
   moveHeads(view.y);
 }
 // Tracks: Shift-click a name to select several (with their clips), drag a name to change the order.
@@ -368,6 +402,7 @@ function shiftTrack(id, by) { const i = S.song.tracks.findIndex(t => t.id === id
 }
 $('#heads').onclick = e => {
   const b = e.target.closest('button'), h = e.target.closest('.head'); if (swallow || !h || engine.rec) return; const t = trackById(h.dataset.t), all = tsel.has(t.id) ? S.song.tracks.filter(x => tsel.has(x.id)) : [t];
+  if (b?.classList.contains('l')) return loopSheet(t.id);
   if (b?.classList.contains('m')) { const v = !t.mute; edit(() => { for (const x of all) x.mute = v; }); } else if (b?.classList.contains('s')) { const v = !t.solo; edit(() => { for (const x of all) x.solo = v; }); }
   else if (e.shiftKey || e.ctrlKey || e.metaKey || view.many) pickTrack(t.id); else if (b) mixer(t.id);
 };
@@ -376,7 +411,7 @@ $('#heads').addEventListener('wheel', e => { view.y += e.deltaY; zoomTo(view.pps
 let hinted = false; try { hinted = !!localStorage.getItem('offcut-hinted'); } catch {}
 function status() {
   const c = sel(), n = S.sel.size; if (!n) view.many = false; for (const id of tsel) if (!trackById(id)) tsel.delete(id);
-  $('[data-a=notes]').hidden = !c?.part; $('[data-a=stems]').hidden = n !== 1; $('[data-a=many]').hidden = !touch && !view.many; $('[data-a=many]').lastChild.textContent = view.many ? 'Done' : 'Select'; $('#howmany').hidden = n < 2; $('#howmany').textContent = several(n);
+  $('[data-a=notes]').hidden = !c?.part; $('[data-a=stems]').hidden = n !== 1; $('[data-a=swap]').hidden = !oneTrack()?.part; $('[data-a=loop]').hidden = !oneTrack(); $('[data-a=loop]').classList.toggle('lit', !!trackById(oneTrack()?.track)?.loop); $('[data-a=many]').hidden = !touch && !view.many; $('[data-a=many]').lastChild.textContent = view.many ? 'Done' : 'Select'; $('#howmany').hidden = n < 2; $('#howmany').textContent = several(n);
   $('#ctx').classList.toggle('sel', !!n && !engine.rec); $('#clipbar').inert = !n || !!engine.rec;
   if (n && !hinted) { hinted = true; try { localStorage.setItem('offcut-hinted', 1); } catch {} } $('#hint').textContent = engine.rec ? 'Recording. Headphones keep the song out of your mic.' : hinted || !S.song.clips.length ? '' : touch ? 'Tap a clip to edit it. Hold and drag to move it. Hold a track’s name to reorder.' : 'Click a clip to edit it. Drag across empty space or Shift-click to select several. Drag a track’s name to reorder.';
   $('#undo').disabled = !S.undo.length; $('#redo').disabled = !S.redo.length; $('#songname').textContent = S.song.name; $('#bpm').textContent = S.song.bpm; $('#empty').hidden = !!S.song.tracks.length;
@@ -386,7 +421,14 @@ function transport() {
   document.body.classList.toggle('recording', r); $('#rec i').innerHTML = r ? I.stop : I.dot; $('#rec span').textContent = r ? 'Stop' : 'Record'; status();
 }
 on('change', () => { heads(); status(); }); on('select', () => { tsel = new Set(); markHeads(); status(); }); on('transport', transport); let warned = false; on('savefail', () => { if (!warned) { warned = true; toast('This browser isn’t saving projects. Save a project file before you leave.'); } });
-const toggle = () => { if (engine.rec) return stopRec(); if (engine.playing) return engine.pause(); if (!S.song.clips.length) return toast('Add a sound first.'); view.follow = true; if (engine.pos >= songEnd() - 0.02) engine.pos = 0; reveal(engine.pos); engine.play(); };
+const toggle = () => { if (engine.rec) return stopRec(); if (engine.playing) return engine.pause(); if (!S.song.clips.length) return toast('Add a sound first.'); view.follow = true; if (engine.pos >= songEnd() - 0.02) engine.pos = 0; const l = engine.loop; if (l && (engine.pos < l.a - 0.001 || engine.pos >= l.b - 0.01)) engine.pos = l.a; reveal(engine.pos); engine.play(); };
+// Repeat one part of the song while listening. It starts around the selected clips, or the bars at the playhead.
+let lastLoop = null; on('opened', () => { lastLoop = null; });
+function cycle() {
+  if (engine.loop) { lastLoop = engine.loop; return engine.setLoop(null); } if (!S.song.clips.length) return toast('Add a sound first.'); const bar = 240 / S.song.bpm, cs = picked(), a = Math.floor(engine.now() / bar + 0.02) * bar;
+  engine.setLoop(cs.length ? { a: Math.min(...cs.map(c => c.start)), b: Math.max(...cs.map(c => c.start + c.dur)) } : lastLoop || { a, b: a + bar * 4 }); toast('This part repeats. Drag its yellow ends in the ruler to change it.');
+}
+$('#cycle').onclick = cycle; $('#space').onclick = () => openSpace(playUI); on('loop', () => { $('#cycle').setAttribute('aria-pressed', !!engine.loop); });
 $('#play').onclick = toggle; $('#rec').onclick = record; $('#add').onclick = addSheet; $('#mix').onclick = () => mixer();
 $('#start').onclick = () => { engine.seek(0); reveal(0); view.x = -10 / view.pps; redraw(); }; $('#undo').onclick = undo; $('#redo').onclick = redo; $('#export').onclick = () => exportPage(); $('#tempo').onclick = tempo; $('#songs').onclick = projectsPage; $('#look').onclick = () => settingsPage(); $('#fit').onclick = fit;
 $('#snap').onclick = e => { view.snap = !view.snap; e.currentTarget.setAttribute('aria-pressed', view.snap); toast(view.snap ? 'Snap is on.' : 'Snap is off. Clips move freely.'); };
@@ -403,7 +445,7 @@ addEventListener('paste', e => { if (dlg.open || engine.rec) return; const u = e
 addEventListener('pointerup', () => { const f = document.activeElement; if (!dlg.open && f && f !== document.body && !/SELECT|CANVAS/.test(f.tagName)) f.blur(); }, true);
 addEventListener('keydown', e => {
   if (dlg.open || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && !(e.target.type === 'range' && !e.key.startsWith('Arrow'))) return; const k = e.key.toLowerCase(), cmd = e.metaKey || e.ctrlKey; let hit = true;
-  if (k === ' ') { if (e.target.tagName === 'BUTTON') return; toggle(); } else if (k === 'r' && !cmd) record(); else if (engine.rec) return; else if (cmd && k === 'z') e.shiftKey ? redo() : undo(); else if (cmd && k === 'd' && S.sel.size) act.copy(); else if (cmd && k === 's') saveProjectFile(); else if (cmd && k === 'e') exportPage(); else if (cmd && k === 'o') $('#pfile').click(); else if (k === 's' && !cmd && S.sel.size) act.split(); else if ((k === 'delete' || k === 'backspace') && S.sel.size) act.del(); else if (cmd && k === 'a') { S.sel = new Set(S.song.clips.map(c => c.id)); emit('select'); }
+  if (k === ' ') { if (e.target.tagName === 'BUTTON') return; toggle(); } else if (k === 'r' && !cmd) record(); else if (k === 'l' && !cmd && !engine.rec) cycle(); else if (engine.rec) return; else if (cmd && k === 'z') e.shiftKey ? redo() : undo(); else if (cmd && k === 'd' && S.sel.size) act.copy(); else if (cmd && k === 's') saveProjectFile(); else if (cmd && k === 'e') exportPage(); else if (cmd && k === 'o') $('#pfile').click(); else if (k === 's' && !cmd && S.sel.size) act.split(); else if ((k === 'delete' || k === 'backspace') && S.sel.size) act.del(); else if (cmd && k === 'a') { S.sel = new Set(S.song.clips.map(c => c.id)); emit('select'); }
   else if ((k === 'arrowleft' || k === 'arrowright') && e.target.tagName !== 'BUTTON') { const d = (k === 'arrowleft' ? -1 : 1) * (e.shiftKey ? 0.02 : view.snap ? 60 / S.song.bpm : 0.1); const cs = picked(); if (cs.length) { const by = Math.max(d, -Math.min(...cs.map(c => c.start))); edit(() => { for (const c of cs) c.start += by; }); } else engine.seek(engine.now() + d); }
   else if (k === 'escape' && S.sel.size) unpick(); else hit = false; if (hit) e.preventDefault();
 });

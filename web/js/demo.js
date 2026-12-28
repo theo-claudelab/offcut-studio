@@ -11,7 +11,7 @@ export async function loadDemo() {
   [[0.5, 81, 1], [1.5, 79, .5], [2, 76, 1.5], [4.5, 77, 1], [5.5, 76, .5], [6, 72, 1.5], [8.5, 76, .5], [9, 79, .5], [9.5, 81, 1.5], [12, 83, 1], [13, 81, .5], [13.5, 79, 2]].forEach(([t, n, d]) => lead.push(note(n - 12, t, d, 0.7)));
   const plan = [['kit', 'Drums', 8, drums, [2, 4, 6], {}, 0.8], ['bass', 'Bass', 16, bass, [2, 6], {}, 0.85], ['epiano', 'Keys', 16, keys, [0, 4], { reverb: 0.2 }, 0.75], ['guitar', 'Guitar', 16, gtr, [4], { reverb: 0.2 }, 0.75], ['sax', 'Sax', 16, lead, [4], { reverb: 0.35, echo: 0.2 }, 0.75]];
   await Promise.all(plan.map(p => load(p[0])));
-  const made = await Promise.all(plan.map(([inst, , beats, notes]) => renderPart({ inst, bpm: BPM, beats, notes }))), song = blankSong('Demo song'); song.bpm = BPM; use(song);
+  const made = await Promise.all(plan.map(([inst, , beats, notes]) => renderPart({ inst, bpm: BPM, beats, notes }))), song = blankSong('Demo song'); song.bpm = BPM; song.chords = 'sunny'; use(song);
   plan.forEach(([inst, name, beats, notes, starts, fx, vol], i) => { const t = makeTrack(name, { vol, inst }); Object.assign(t.fx, fx); song.tracks.push(t); const id = addBuffer(made[i]); for (const s of starts) song.clips.push(makeClip(t.id, id, { name, start: s * BAR, dur: Math.min(beats / 4, 8 - s) * BAR, part: { inst, bpm: BPM, beats, notes: structuredClone(notes) } })); });
   S.song = song; changed(); return song;
 }

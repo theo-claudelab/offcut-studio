@@ -1,4 +1,4 @@
-Piano, organ, guitars, bass, strings, trumpet and saxophone: FluidR3 GM by Frank Wen,
+Every recorded instrument except the drum kit: FluidR3 GM by Frank Wen,
 as rendered in midi-js-soundfonts by Benjamin Gleitzman. Creative Commons Attribution 3.0.
 https://github.com/gleitz/midi-js-soundfonts   https://creativecommons.org/licenses/by/3.0/us/
 Changes: a selection of notes; other pitches are made by shifting the nearest one.
@@ -6,4 +6,4 @@ Changes: a selection of notes; other pitches are made by shifting the nearest on
 Drum kit: Virtuosity Drums, performed by Austin McMahon. CC0 (public domain).
 https://github.com/sfzinstruments/virtuosity_drums   Changes: microphones mixed, trimmed, levelled.
 
-Beat machine, Synth and Soft pad are made by Offcut itself.
+Beat machine, Trap kit, Percussion, 808 bass and the synths are made by Offcut itself.

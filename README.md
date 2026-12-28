@@ -36,6 +36,11 @@ Without the server the left column still works, so the `web` folder can sit on a
 - **Piano and guitar** are the weakest parts of this AI model, especially piano. Vocals, drums and bass are strong.
 - Only use sounds you have the right to use. Downloading may be against a site's terms.
 - **Settings** (sliders button): interface size (automatic, small to extra large), track height, themes, grid, ruler, count-in, microphone, export defaults, storage, server.
+- **Space**: place each track around your head for headphones, near or far, high or low, still or moving in time with the song. Exports keep it.
+- **50 instruments**, chords that play themselves, and a **Change instrument** button that keeps the notes.
+- **Loops and Drummer**: ready-made parts in your key, chords and tempo, and a drummer you steer by dragging a dot. Both write notes you can edit.
+- **Loop a track** a set number of times or to the end of the song, or repeat one part while you listen (L).
+- **Effects**: reverb, echo, tone, grit, chorus, filter, and ready-made presets.
 - **Several at once**: Shift-click clips or track names, drag a box across empty space (hold first on a phone), or Ctrl+A. Then move, copy, split, adjust or delete them together.
 - **Speed**: a clip's speed can change with or without its pitch (Adjust, Keep the pitch).
 - **Track order**: drag a track's name up or down (hold first on a phone).

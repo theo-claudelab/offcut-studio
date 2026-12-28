@@ -1,5 +1,6 @@
 // The timeline: one canvas for speed, with touch, mouse, pen and keyboard control.
-import { S, engine, peaksOf, PEAK_RATE, clipById, trackById, songEnd, clamp, snapshot, pushUndo, makeTrack, emit, on, buffers, envelope, colorOf } from './core.js';
+import { instOf } from './instruments.js';
+import { S, engine, peaksOf, PEAK_RATE, clipById, trackById, songEnd, laid, clamp, snapshot, pushUndo, makeTrack, emit, on, buffers, envelope, colorOf } from './core.js';
 import { C, mix } from './theme.js';
 import { set, ui, calm, watch } from './settings.js';
 export let RULER = 24, LANE = 64, HEAD = 78, U = 1; // set by measure()
@@ -54,7 +55,7 @@ export function snapTime(t, skip, edges = [0]) { // edges: offsets of the moving
 
 function hit(x, y, add) {
   vx = view.x;
-  if (y < RULER) return { kind: 'ruler' };
+  if (y < RULER) { const l = engine.loop; if (l) { const a = Math.abs(x - X(l.a)), b = Math.abs(x - X(l.b)); if (Math.min(a, b) < 13 * U) return { kind: a < b ? 'loopA' : 'loopB' }; } return { kind: 'ruler' }; }
   const lane = Math.floor((y - RULER + view.y) / LANE), tr = S.song.tracks[lane]; if (!tr) return { kind: 'void' };
   const sel = clipById(S.selected);
   if (!add && sel && sel.track === tr.id) {
@@ -89,7 +90,8 @@ function down(e) {
   if (pointers.size > 1 || e.button > 1) return;
   const mouse = e.pointerType === 'mouse', add = view.many || e.shiftKey || e.ctrlKey || e.metaKey, h = hit(x, y, add), d = drag = { ...h, add, mouse, x0: x, y0: y, x, y, vx: view.x, vy: view.y, mode: 'wait' };
   if (e.button === 1) { d.mode = 'pan'; e.preventDefault(); return; } // the middle button scrolls
-  if (h.kind === 'ruler') { d.mode = 'scrub'; scrub(x); }
+  if (h.kind === 'loopA' || h.kind === 'loopB') { d.mode = 'loop'; d.l0 = { ...engine.loop }; }
+  else if (h.kind === 'ruler') { d.mode = 'scrub'; scrub(x); }
   else if (h.kind === 'left' || h.kind === 'right') { d.mode = h.kind; d.before = snapshot(); d.c0 = { ...h.clip }; }
   else if (h.kind === 'clip') { if (mouse || S.sel.has(h.clip.id)) d.eager = true; else d.hold = setTimeout(() => d.mode === 'wait' && grabClip(d), 240); }
   else if (!mouse) d.hold = setTimeout(() => { if (d.mode === 'wait') { navigator.vibrate?.(12); startBox(d); } }, 300);
@@ -103,6 +105,7 @@ function move(e) {
   if (d.mode === 'wait' && Math.hypot(x - d.x0, y - d.y0) > 7) { clearTimeout(d.hold); if (d.eager) grabClip(d); else if (d.mouse) startBox(d); else d.mode = 'pan'; }
   if (d.mode === 'pan') { view.x = d.vx - (x - d.x0) / view.pps; view.y = d.vy - (y - d.y0); vel = vel * 0.6 + dx * 0.4; d.at = performance.now(); if (engine.playing) view.follow = false; bound(); redraw(); }
   if (d.mode === 'scrub') scrub(x);
+  if (d.mode === 'loop') { const least = 30 / S.song.bpm, t = snapTime(Math.max(0, T(x))), l = d.kind === 'loopA' ? { a: Math.min(t, d.l0.b - least), b: d.l0.b } : { a: d.l0.a, b: Math.max(t, d.l0.a + least) }; engine.loop = l; redraw(); }
   apply();
 }
 function apply() {
@@ -126,7 +129,7 @@ function finish() {
 function up(e) {
   if (!pointers.delete(e.pointerId) || !drag) return; const d = drag; clearTimeout(d.hold);
   if (d.mode === 'pinch') { drag = null; pointers.clear(); return; }
-  if (d.before) finish();
+  if (d.mode === 'loop') { snapLine = null; engine.setLoop(engine.loop); } else if (d.before) finish();
   else if (d.mode === 'wait' && e.type !== 'pointercancel') {
     const id = d.clip?.id;
     if (d.kind === 'clip' || (d.add && id)) { if (d.add) S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id); else S.selected = S.selected === id ? null : id; navigator.vibrate?.(6); emit('select'); }
@@ -141,13 +144,22 @@ const TILE = 256, tiles = new Map(), spare = []; let frameNo = 0;
 function tile(sig, k, c, pk, width, height, color, perPx) {
   const key = sig + k; let t = tiles.get(key); if (t) { t.used = frameNo; return t.cv; }
   const cv = spare.pop() || document.createElement('canvas'), q = cv.getContext('2d'), pw = Math.round(TILE * dpr), ph = Math.max(1, Math.round(height * dpr)); cv.width = pw; cv.height = ph; q.setTransform(pw / TILE, 0, 0, ph / height, 0, 0); q.fillStyle = color;
-  const mid = height / 2, amp = mid - 2, end = Math.min(TILE, width - k * TILE); q.fillRect(0, mid - 0.5, end, 1); q.beginPath();
+  const mid = height / 2, amp = mid - 2, end = Math.min(TILE, width - k * TILE); if (c.part) { noteTile(q, k, c, height); tiles.set(key, { cv, used: frameNo }); return cv; } q.fillRect(0, mid - 0.5, end, 1); q.beginPath();
   for (let x = 0; x < end; x++) {
     const px = k * TILE + x, i = c.off * PEAK_RATE + px * perPx, e = Math.max(i + 1, i + perPx), st = Math.max(1, (e - i) / 10); let m = 0;
     for (let j = i; j < e; j += st) m = Math.max(m, pk[j | 0] || 0);
     const v = Math.min(1, (m * envelope(c, px / view.pps) * c.gain) ** 0.7 * 1.04) * amp; if (v > 0.5) q.rect(x, mid - v, 1, v * 2);
   }
   q.fill(); tiles.set(key, { cv, used: frameNo }); return cv;
+}
+// Clips made from notes show the notes themselves, high ones at the top.
+function noteTile(q, k, c, height) {
+  const ns = c.part.notes; if (!ns.length) return; const drums = !!instOf(c.part.inst).drums, used = drums ? [...new Set(ns.map(x => x.n))].sort((a, b) => a - b) : null, spb = 60 / c.part.bpm, pad = 3 * U;
+  let lo = Infinity, hi = -Infinity; for (const x of ns) { lo = Math.min(lo, x.n); hi = Math.max(hi, x.n); } const rows = drums ? Math.max(3, used.length) : Math.max(12, hi - lo + 1), mid = (lo + hi) / 2, gap = (height - pad * 2) / rows, tall = clamp(gap * (drums ? 0.7 : 0.9), 1.5, 5 * U);
+  for (const x of ns) {
+    const a = (x.t * spb - c.off) / c.rate, w = Math.max(2, (drums ? 0.12 : x.d * spb / c.rate) * view.pps - 1), px = a * view.pps - k * TILE; if (px > TILE || px + w < 0) continue;
+    const row = drums ? rows - 1 - used.indexOf(x.n) - (rows - used.length) / 2 : rows / 2 - 0.5 - (x.n - mid); q.globalAlpha = 0.45 + 0.55 * x.v; q.fillRect(px, pad + (row + 0.5) * gap - tall / 2, drums ? Math.min(w, 5 * U) : w, tall);
+  } q.globalAlpha = 1;
 }
 function dropTiles() { if (tiles.size > 48) for (const [k, t] of tiles) if (t.used !== frameNo) { tiles.delete(k); if (spare.length < 24) spare.push(t.cv); } }
 function drawClip(c, tr, y, now, playT) {
@@ -156,7 +168,7 @@ function drawClip(c, tr, y, now, playT) {
   const age = calm.matches ? 1 : clamp((now - (born.get(c.id) ?? -1e9)) / 320, 0, 1); if (age < 1) dirty = true; else born.delete(c.id);
   const ease = 1 - (1 - age) ** 3, w = Math.max(3, x1 - x0 - 1), h = LANE - 4, top = y + 2, solid = set.clips === 'solid', color = colorOf(tr), k = tone(color), bar = Math.round((LANE < 50 * U ? 13 : 16) * U), rad = Math.min(4 * U, w / 2);
   const anySolo = S.song.tracks.some(t => t.solo), quiet = c.muted || tr.mute || (anySolo && !tr.solo);
-  g.save(); g.globalAlpha = (quiet ? 0.32 : 1) * ease;
+  g.save(); g.globalAlpha = (quiet ? 0.32 : c.ghost ? 0.5 : 1) * ease;
   if (lifted) { const q = calm.matches ? 1 : Math.min(1, (now - drag.lifted) / 110); if (q < 1) dirty = true; g.shadowColor = '#000a'; g.shadowBlur = 16 * q; g.shadowOffsetY = 6 * q; g.translate(0, -2 * q); }
   g.fillStyle = solid ? color : k.body; g.beginPath(); g.roundRect(x0, top, w, h, rad); g.fill(); g.shadowColor = 'transparent'; g.clip();
   const pk = peaksOf(c.buf);
@@ -166,7 +178,8 @@ function drawClip(c, tr, y, now, playT) {
   }
   if (c.fadeIn || c.fadeOut) { g.fillStyle = C.low + '99'; g.strokeStyle = solid ? C.on : k.wave; g.lineWidth = 1; for (const [f, a, b] of [[c.fadeIn, x0, 1], [c.fadeOut, x0 + w, -1]]) if (f) { const e = a + b * f * view.pps; g.beginPath(); g.moveTo(a, top + h); g.lineTo(a, top + bar); g.lineTo(e, top + bar); g.closePath(); g.fill(); g.beginPath(); g.moveTo(a, top + h); g.lineTo(e, top + bar); g.stroke(); } }
   if (!solid) { g.fillStyle = color; g.fillRect(x0, top, w, bar); }
-  if (w > 26) { g.fillStyle = C.on; g.font = `650 ${11 * U}px Figtree,sans-serif`; g.textBaseline = 'middle'; const lx = Math.max(x0 + (one ? 14 : 6) * U, HEAD + 4); g.save(); g.beginPath(); g.rect(x0, top, w - (one ? 13 : 4) * U, bar); g.clip(); g.fillText(c.name + (c.muted ? ' (off)' : ''), lx, top + bar / 2 + 0.5); g.restore(); }
+  if (c.ghost && w > 20) { g.strokeStyle = C.on; g.lineWidth = 1.5 * U; const y0 = top + bar / 2, q = 3.2 * U, lx = Math.max(x0 + 9 * U, HEAD + 9 * U); g.beginPath(); g.arc(lx, y0, q, 0.6, 5.6); g.stroke(); }
+  else if (w > 26) { g.fillStyle = C.on; g.font = `650 ${11 * U}px Figtree,sans-serif`; g.textBaseline = 'middle'; const lx = Math.max(x0 + (one ? 14 : 6) * U, HEAD + 4); g.save(); g.beginPath(); g.rect(x0, top, w - (one ? 13 : 4) * U, bar); g.clip(); g.fillText(c.name + (c.muted ? ' (off)' : ''), lx, top + bar / 2 + 0.5); g.restore(); }
   g.restore();
   if (sel) {
     const ty = top - (lifted ? 2 : 0); g.lineWidth = 2; g.strokeStyle = C.ink; g.beginPath(); g.roundRect(x0, ty, w, h, rad); g.stroke();
@@ -179,7 +192,7 @@ function draw(now) {
   for (let i = 0; i < n; i++) { const y = RULER + i * LANE - view.y; g.fillStyle = i % 2 ? C.low : C.bg; g.fillRect(HEAD, y, W, LANE); g.fillStyle = C.ink + '12'; g.fillRect(HEAD, y + LANE - 1, W, 1); }
   const own = snapStep(), step = own * view.pps >= 7 ? own : gridStep(), bar = 240 / S.song.bpm;
   for (let k = Math.max(0, Math.floor(view.x / step)); ; k++) { const x = X(k * step); if (x > W) break; const strong = Math.abs(k * step / bar - Math.round(k * step / bar)) < 1e-6; g.fillStyle = strong ? C.ink + '1f' : C.ink + '0d'; g.fillRect(Math.round(x), RULER, 1, H); }
-  S.song.tracks.forEach((tr, i) => { const y = RULER + i * LANE - view.y; if (y > H || y + LANE < RULER) return; for (const c of S.song.clips) if (c.track === tr.id && !S.sel.has(c.id)) drawClip(c, tr, y, now, t); });
+  S.song.tracks.forEach((tr, i) => { const y = RULER + i * LANE - view.y; if (y > H || y + LANE < RULER) return; for (const c of tr.loop ? laid(S.song, tr.id) : S.song.clips) if (c.track === tr.id && !S.sel.has(c.id)) drawClip(c, tr, y, now, t); });
   if (engine.rec) drawRec(t);
   if (S.sel.size) { const row = new Map(S.song.tracks.map((t, i) => [t.id, i])); for (const c of S.song.clips) if (S.sel.has(c.id)) { const i = row.get(c.track), y = RULER + (drag?.mode === 'move' ? drag.lanes.get(c.id) ?? i : i) * LANE - view.y; if (y < H && y + LANE > RULER) drawClip(c, S.song.tracks[i], y, now, t); } }
   if (drag?.mode === 'box') { const x0 = X(drag.t0), y0 = drag.top - view.y, a = Math.max(HEAD, Math.min(x0, drag.x)), w = Math.max(x0, drag.x) - a, b = Math.min(y0, drag.y), h = Math.abs(y0 - drag.y); g.fillStyle = C.hi + '26'; g.fillRect(a, b, w, h); g.strokeStyle = C.hi; g.lineWidth = 1; g.strokeRect(a + 0.5, b + 0.5, w, h); }
@@ -190,6 +203,8 @@ function draw(now) {
   const bars = set.ruler === 'bars', room = (bars ? 34 : 50) * U; let lab = 1; for (const q of bars ? [1, 2, 4, 8, 16, 32, 64, 128] : [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600]) { lab = bars ? q * bar : q; if (lab * view.pps > room) break; }
   const tick = lab / (bars ? 4 : 5); if (tick * view.pps > 5) { g.fillStyle = C.ink + '30'; for (let k = Math.max(0, Math.floor(view.x / tick)); ; k++) { const x = X(k * tick); if (x > W) break; g.fillRect(Math.round(x), RULER - 4 * U, 1, 4 * U); } }
   for (let k = Math.max(0, Math.floor(view.x / lab)); ; k++) { const x = X(k * lab); if (x > W) break; g.fillStyle = C.ink + '55'; g.fillRect(Math.round(x), RULER * 0.4, 1, RULER); g.fillStyle = C.dim; const v = k * lab; g.fillText(bars ? Math.round(v / bar) + 1 : `${v / 60 | 0}:${String(v % 60 | 0).padStart(2, '0')}${lab < 1 && v % 1 ? '.5' : ''}`, x + 4 * U, RULER * 0.46); }
+  // The part that repeats
+  if (engine.loop) { const l = engine.loop, a = X(l.a), b = X(l.b), h = RULER * 0.3; g.fillStyle = C.hi + '1c'; g.fillRect(a, RULER, b - a, H); g.fillStyle = C.hi; g.beginPath(); g.roundRect(a, 0, b - a, h, 2 * U); g.fill(); for (const [q, d] of [[a, 1], [b, -1]]) { g.beginPath(); g.moveTo(q, 0); g.lineTo(q + d * 9 * U, 0); g.lineTo(q, RULER * 0.8); g.fill(); g.fillRect(q - 0.5, 0, 1, H); } }
   // Playhead
   const x = HEAD + (t - view.x) * view.pps; if (x >= HEAD - 1) { g.fillStyle = C.ink; if (engine.playing && !calm.matches) { const q = g.createLinearGradient(x - 46, 0, x, 0); q.addColorStop(0, C.ink + '00'); q.addColorStop(1, C.ink + Math.round((0.05 + Math.min(1, level) * 0.18) * 255).toString(16).padStart(2, '0')); g.fillStyle = q; g.fillRect(x - 46, RULER, 46, H); g.fillStyle = C.ink; } g.fillRect(x - 0.75, RULER * 0.5, 1.5, H); g.beginPath(); g.moveTo(x - 6 * U, RULER * 0.38); g.lineTo(x + 6 * U, RULER * 0.38); g.lineTo(x + 6 * U, RULER * 0.7); g.lineTo(x, RULER); g.lineTo(x - 6 * U, RULER * 0.7); g.fill(); }
   g.fillStyle = C.up; g.fillRect(0, 0, HEAD, RULER); g.fillStyle = C.low; g.fillRect(0, RULER, HEAD, H); dropTiles();
@@ -226,10 +241,11 @@ export function initTimeline(canvas, onHeadMove, onMenu) {
   cv.addEventListener('pointerdown', down); cv.addEventListener('mousedown', e => e.button === 1 && e.preventDefault()); cv.addEventListener('pointermove', move); cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   // Take touches fully, so the browser never starts its own fling, magnifier or text menu here.
   cv.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
-  cv.addEventListener('contextmenu', e => { e.preventDefault(); if (e.pointerType && e.pointerType !== 'mouse' || drag || engine.rec) return; const r = cv.getBoundingClientRect(), h = hit(e.clientX - r.left, e.clientY - r.top, true); if (h.clip && !S.sel.has(h.clip.id)) S.selected = h.clip.id; if (h.kind !== 'ruler') { emit('select'); onMenu(h.kind, e.clientX, e.clientY); } });
-  cv.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && !drag) { const r = cv.getBoundingClientRect(), k = hit(e.clientX - r.left, e.clientY - r.top).kind; cv.style.cursor = { left: 'ew-resize', right: 'ew-resize', clip: 'grab', ruler: 'pointer' }[k] || 'default'; } });
+  cv.addEventListener('contextmenu', e => { e.preventDefault(); if (e.pointerType && e.pointerType !== 'mouse' || drag || engine.rec) return; const r = cv.getBoundingClientRect(), h = hit(e.clientX - r.left, e.clientY - r.top, true); if (h.clip && !S.sel.has(h.clip.id)) S.selected = h.clip.id; if (h.kind === 'clip' || h.kind === 'void' || h.kind === 'left' || h.kind === 'right') { emit('select'); onMenu(h.kind, e.clientX, e.clientY); } });
+  cv.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && !drag) { const r = cv.getBoundingClientRect(), k = hit(e.clientX - r.left, e.clientY - r.top).kind; cv.style.cursor = { left: 'ew-resize', right: 'ew-resize', clip: 'grab', ruler: 'pointer', loopA: 'ew-resize', loopB: 'ew-resize' }[k] || 'default'; } });
   cv.addEventListener('wheel', e => { e.preventDefault(); const r = cv.getBoundingClientRect(); if (e.ctrlKey || e.metaKey) zoomTo(view.pps * Math.exp(-e.deltaY * 0.01), e.clientX - r.left); else { if (e.shiftKey) view.x += e.deltaY / view.pps; else { view.x += e.deltaX / view.pps; view.y += e.deltaY; } view.follow = false; bound(); redraw(); } }, { passive: false });
   for (const n of ['change', 'seek', 'transport', 'select']) on(n, () => { if (n === 'change') { if (!drag) measure(); bound(); } redraw(); });
+  on('loop', redraw); on('turn', () => { head = engine.now(); if (engine.playing && !pointers.size) view.follow = true; });
   on('seek', () => { head = engine.now(); if (engine.playing) view.follow = true; }); on('ended', () => { if (view.follow && set.follow) reveal(0); });
   watch(() => { measure(); bound(); redraw(); }); // a setting changed
   document.fonts?.ready.then(redraw);

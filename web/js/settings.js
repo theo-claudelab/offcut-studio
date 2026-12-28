@@ -26,7 +26,7 @@ export function autoSize() {
 export function applySize() {
   const r = document.documentElement; r.style.fontSize = (SIZES[set.size] || autoSize()) * 100 + '%'; ui.u = parseFloat(getComputedStyle(r).fontSize) / 16 || 1; r.classList.toggle('calm', calm.matches);
   const w = innerWidth / ui.u, h = innerHeight / ui.u, one = w >= 1080 || (h < 480 && w >= 640), flag = (n, on) => r.classList.toggle(n, on); // layout depends on how much fits, so it follows the interface size too
-  flag('one', one); flag('brief', one && w < 1080); flag('narrow', w < 416 || (one && w < 800)); flag('tiny', w < 330);
+  flag('one', one); flag('brief', one && w < 1080); flag('snug', one && w < 1300); flag('narrow', w < 416 || (one && w < 800)); flag('tiny', w < 330);
 }
 applySize(); addEventListener('resize', () => { const was = ui.u; applySize(); if (was !== ui.u) watchers.forEach(f => f('size')); });
 still.addEventListener?.('change', applySize);
