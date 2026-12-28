@@ -1,9 +1,12 @@
 // Talks to the studio server, when there is one. Everything else in the app works without it.
-import { toWav, decode } from './core.js';
+import { toWav, decode, emit } from './core.js';
 export const home = () => { try { return localStorage.getItem('offcut-server') || ''; } catch { return ''; } }; // where the studio server is, if not here
 const saved = () => { try { return JSON.parse(localStorage.getItem('offcut-key')) || {}; } catch { return {}; } }; // a key only ever goes to the server that gave it
 const key = () => { const k = saved(); return k.at === home() ? k.key : ''; };
 const auth = () => key() ? { authorization: 'Bearer ' + key() } : {};
+// The link as one value, so it can follow the person to their other devices.
+export const linkNow = () => ({ at: home(), key: key() });
+export function useLink({ at, key }) { try { if (at && key) { localStorage.setItem('offcut-server', at); localStorage.setItem('offcut-key', JSON.stringify({ at, key })); } else { localStorage.removeItem('offcut-server'); localStorage.removeItem('offcut-key'); } } catch {} return checkServer(); }
 const at = p => home() ? home() + '/' + p : p;
 export const server = { on: false, locked: false, links: false, stems: false, checked: false };
 const off = locked => Object.assign(server, { on: false, links: false, stems: false, locked: !!locked });
@@ -19,9 +22,9 @@ export async function linkServer(address, code) { // '' means the server this pa
   let r, j; try { r = await fetch((address && address + '/') + 'api/link', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }), signal: AbortSignal.timeout?.(12000) }); j = await r.json(); } catch { throw new UserError('No answer from that address. Check that the server is running and the address is the newest one.'); }
   if (!r.ok || !j.key) throw new UserError(j.error || 'That address isn’t an Offcut server.');
   try { address ? localStorage.setItem('offcut-server', address) : localStorage.removeItem('offcut-server'); localStorage.setItem('offcut-key', JSON.stringify({ at: address, key: j.key })); } catch { throw new UserError('This browser won’t let Offcut save the link. Turn off private browsing and try again.'); }
-  return checkServer();
+  emit('link'); return checkServer();
 }
-export function unlinkServer() { try { localStorage.removeItem('offcut-server'); localStorage.removeItem('offcut-key'); } catch {} off(); }
+export function unlinkServer() { try { localStorage.removeItem('offcut-server'); localStorage.removeItem('offcut-key'); } catch {} off(); emit('link'); }
 async function call(path, init = {}) {
   let r; try { r = await fetch(at(path), { ...init, headers: { ...init.headers, ...auth() } }); } catch (e) { if (e.name === 'AbortError') throw e; throw new UserError('Lost touch with the studio server. Is it still running?'); }
   if (!r.ok) { if (r.status === 401) off(true); let m; try { m = (await r.json()).error; } catch {} throw new UserError(m || 'The studio server had a problem.'); }

@@ -13,5 +13,5 @@ export async function loadDemo() {
   await Promise.all(plan.map(p => load(p[0])));
   const made = await Promise.all(plan.map(([inst, , beats, notes]) => renderPart({ inst, bpm: BPM, beats, notes }))), song = blankSong('Demo song'); song.bpm = BPM; song.chords = 'sunny'; use(song);
   plan.forEach(([inst, name, beats, notes, starts, fx, vol], i) => { const t = makeTrack(name, { vol, inst }); Object.assign(t.fx, fx); song.tracks.push(t); const id = addBuffer(made[i]); for (const s of starts) song.clips.push(makeClip(t.id, id, { name, start: s * BAR, dur: Math.min(beats / 4, 8 - s) * BAR, part: { inst, bpm: BPM, beats, notes: structuredClone(notes) } })); });
-  S.song = song; changed(); return song;
+  S.song = song; changed(); song.demo = true; return song; // left out of syncing until it's changed
 }

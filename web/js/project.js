@@ -15,11 +15,18 @@ export function encode(ch, rate, opts, onProgress, signal) {
   });
 }
 const channels = b => Array.from({ length: b.numberOfChannels }, (_, c) => b.getChannelData(c).slice());
+// One sound as a small file, and back. The gain undoes the scaling that keeps loud peaks from clipping.
+export async function packSound(b, bits, signal) {
+  const ch = channels(b), top = peak(ch), gain = bits === 16 && top > 0 ? top / 0.999 : top > 0.999 ? top / 0.999 : 1; if (gain !== 1) for (const c of ch) for (let k = 0; k < c.length; k++) c[k] /= gain;
+  return { blob: (await encode(ch, b.sampleRate, { format: 'flac', bits, tags: {} }, null, signal)).blob, gain, rate: b.sampleRate, channels: b.numberOfChannels };
+}
+export async function readSound(data, { channels: ch, rate, gain }) {
+  const b = await new OfflineAudioContext(ch, 1, rate).decodeAudioData(data); if (gain > 0 && gain !== 1 && gain < 1000) for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let k = 0; k < d.length; k++) d[k] *= gain; } return b;
+}
 export async function packProject(song, sounds, { exact = false, onProgress, signal } = {}) { // sounds: Map of id -> AudioBuffer
   const ids = [...new Set(song.clips.map(c => c.buf))].filter(id => sounds.has(id)), files = [], audio = [];
   for (const [i, id] of ids.entries()) {
-    const b = sounds.get(id), ch = channels(b), top = peak(ch), gain = !exact && top > 0.999 ? top / 0.999 : 1, name = `audio/${String(i + 1).padStart(3, '0')}.${exact ? 'wav' : 'flac'}`; let blob;
-    if (exact) blob = wav(ch, b.sampleRate, 32); else { if (gain !== 1) for (const c of ch) for (let k = 0; k < c.length; k++) c[k] /= gain; blob = (await encode(ch, b.sampleRate, { format: 'flac', bits: 24, tags: {} }, null, signal)).blob; }
+    const b = sounds.get(id), name = `audio/${String(i + 1).padStart(3, '0')}.${exact ? 'wav' : 'flac'}`, { blob, gain } = exact ? { blob: wav(channels(b), b.sampleRate, 32), gain: 1 } : await packSound(b, 24, signal);
     files.push({ name, blob }); audio.push({ id, file: name, rate: b.sampleRate, channels: b.numberOfChannels, length: b.length, gain }); onProgress?.((i + 1) / ids.length); if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
   }
   const json = JSON.stringify({ app: 'offcut', format: FORMAT, saved: new Date().toISOString(), song, audio }, null, 1);
@@ -49,7 +56,7 @@ export async function openProject(file, onProgress) {
     try {
       const blob = entries.get(a.file), ch = a.channels === 1 ? 1 : 2, rate = clamp(a.rate | 0, 8000, 96000); let b;
       if (/\.wav$/.test(a.file)) b = await readWav(blob, { ...a, channels: ch, rate });
-      else { b = await new OfflineAudioContext(ch, 1, rate).decodeAudioData(await blob.arrayBuffer()); if (a.gain > 1 && a.gain < 1000) for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let k = 0; k < d.length; k++) d[k] *= a.gain; } }
+      else b = await readSound(await blob.arrayBuffer(), { channels: ch, rate, gain: a.gain > 1 ? a.gain : 1 });
       const id = uid(); buffers.set(id, b); await store.saveBuffer(id, b); ids.set(a.id, { id, duration: b.duration });
     } catch (e) { console.warn('A sound in the project could not be read', e); lost++; }
     onProgress?.((i + 1) / list.length);

@@ -10,6 +10,7 @@ import { openLoops, openDrummer } from './loops.js';
 import { openSpace } from './spacepage.js';
 import { load, sound, renderPart, instOf, files } from './instruments.js';
 import { home, linkServer, unlinkServer } from './api.js';
+import { initSync, sync, tidyCode } from './sync.js';
 import { set, put, calm, watch, ui as scale } from './settings.js';
 import { setup, projectsPage, exportPage, settingsPage, saveProjectFile, openProjectFile, GRIDS } from './pages.js';
 import { isProject } from './project.js';
@@ -341,7 +342,7 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e
 function strip() { let no = false; try { no = localStorage.getItem('offcut-noinstall'); } catch {} $('#install').hidden = no || !canInstall() || !(installer || (iOS && touch)); }
 async function install() {
   if (installer) { const i = installer; installer = null; i.prompt(); await i.userChoice; return strip(); }
-  sheet(iOS ? `<h2>Put Offcut on your home screen</h2><ol class="steps"><li><i data-i="share"></i><span>Tap <b>Share</b> in your browser. It may be behind the ••• button.</span></li><li><i data-i="plus"></i><span>Scroll down and tap <b>Add to Home Screen</b>.</span></li><li><i data-i="phone"></i><span>Tap <b>Add</b>, then open Offcut from your home screen.</span></li></ol><p>Songs you’ve started here stay in the browser. The home screen app keeps its own.</p>` : `<h2>Install Offcut</h2><p>Open your browser’s menu (⋮) and choose <b>Install app</b> or <b>Add to Home screen</b>.</p>`);
+  sheet(iOS ? `<h2>Put Offcut on your home screen</h2><ol class="steps"><li><i data-i="share"></i><span>Tap <b>Share</b> in your browser. It may be behind the ••• button.</span></li><li><i data-i="plus"></i><span>Scroll down and tap <b>Add to Home Screen</b>.</span></li><li><i data-i="phone"></i><span>Tap <b>Add</b>, then open Offcut from your home screen.</span></li></ol><p>Songs you’ve started here stay in the browser. The home screen app keeps its own, so turn on Sync in Settings to have them in both.</p>` : `<h2>Install Offcut</h2><p>Open your browser’s menu (⋮) and choose <b>Install app</b> or <b>Add to Home screen</b>.</p>`);
 }
 $('#install').onclick = e => { if (e.target.closest('.no')) { try { localStorage.setItem('offcut-noinstall', 1); } catch {} $('#install').hidden = true; } else if (e.target.closest('button')) install(); };
 const where = () => (home() || location.origin).replace(/^https?:\/\//, '');
@@ -360,14 +361,14 @@ function serverSheet(address = '', then) {
     if (u.startsWith('http:') && location.protocol === 'https:' && !/\/\/(localhost|127\.0\.0\.1)(:|$)/.test(u)) return no('Use the address that starts with https.');
     if (!c.value.trim()) return c.focus(), no('Type the code too.');
     go.disabled = true; go.textContent = 'Linking…';
-    try { await linkServer(u === location.origin ? '' : u, c.value); if (!s.isConnected) return; if (then) then(); else closeSheet(); toast('Linked. Links and AI splitting are on.'); }
+    try { await linkServer(u === location.origin ? '' : u, c.value); if (!s.isConnected) return; if (then) then(); else closeSheet(); toast(sync.on ? 'Linked. Your other devices will link too.' : 'Linked. Links and AI splitting are on.'); }
     catch (e) { no(oops(e)); go.disabled = false; go.textContent = 'Link'; }
   };
   go.onclick = run; f.onkeydown = e => { if (e.key === 'Enter') c.focus(); }; c.onkeydown = e => { if (e.key === 'Enter') run(); };
-  if (s.querySelector('#unlink')) s.querySelector('#unlink').onclick = () => { unlinkServer(); closeSheet(); toast('Unlinked.'); };
+  if (s.querySelector('#unlink')) s.querySelector('#unlink').onclick = () => { unlinkServer(); closeSheet(); toast(sync.on ? 'Unlinked here and on your synced devices.' : 'Unlinked.'); };
 }
 setup({ sheet, close: closeSheet, toast, working, oops, done, fit, fills, recolor: () => recolor(), install: () => install(), canInstall: () => canInstall(), serverSheet: () => serverSheet(), where: () => where(), inClaude, pickProject: () => $('#pfile').click() });
-function recolor() { applyTheme(true); heads(); status(); redraw(); }
+function recolor() { applyTheme(true); heads(); status(); redraw(); emit('prefs'); }
 
 // ---------- Main screen ----------
 function heads() {
@@ -478,7 +479,9 @@ if ('serviceWorker' in navigator && !inClaude) navigator.serviceWorker.register(
   if (!ok && !seen) await loadDemo().catch(e => console.warn('No demo', e)); fit(); if (!ok) { S.undo = []; pop(S.song.clips.map(c => c.id)); } status(); document.body.dataset.ready = 1;
   window.launchQueue?.setConsumer(async p => { if (p.files?.length) openFiles([await p.files[0].getFile()]); }); // a project opened from the computer's files
   const hash = () => { const to = new URLSearchParams(location.hash.slice(1)).get('server'); if (to && !inClaude) { history.replaceState(null, '', location.pathname + location.search); serverSheet(to); return true; } }; // from the server's QR code
-  addEventListener('hashchange', hash); if (hash()) return;
+  if (!inClaude) initSync({ toast, fit, recolor, link: () => status() });
+  const joinHash = () => { const c = tidyCode(new URLSearchParams(location.hash.slice(1)).get('sync')); if (c && !inClaude) { history.replaceState(null, '', location.pathname + location.search); settingsPage('sync', c); return true; } }; // from a sync link
+  addEventListener('hashchange', () => hash() || joinHash()); if (hash() || joinHash()) return;
   const q = new URLSearchParams(location.search), link = [q.get('url'), q.get('text'), q.get('title')].map(x => x?.match(/https?:\/\/\S+/)?.[0]).find(Boolean); // shared into the installed app
   if (link) { history.replaceState(null, '', location.pathname); await checkServer(); server.links ? getLink(link) : linkSheet(link); }
 })();

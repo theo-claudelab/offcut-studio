@@ -63,6 +63,7 @@ export function pushUndo(before) {
 }
 export function edit(fn) { const before = snapshot(); const r = fn(S.song); pushUndo(before); return r; }
 export function changed() {
+  delete S.song.demo; // once touched, the demo is a project like any other
   S.song.touched = Date.now();
   for (const id of S.sel) if (!clipById(id)) S.sel.delete(id);
   prepare(); engine.sync(); store.saveSoon(); emit('change');
@@ -349,11 +350,15 @@ export const store = {
     if (!song.clips.length && !song.tracks.length && /^Untitled/.test(song.name)) return;
     try { await op('songs', 'readwrite', s => s.put(song, song.id)); localStorage.setItem('offcut-last', song.id); } catch (e) { failed(e); }
   },
-  saveBuffer(id, b) {
+  hold: new Set(), // sounds on their way in, before the song that uses them is saved
+  saveBuffer(id, b) { return this.writeBuffer(id, b).catch(failed); },
+  writeBuffer(id, b) {
     const ch = []; for (let c = 0; c < b.numberOfChannels; c++) ch.push(b.getChannelData(c).slice());
-    return op('buffers', 'readwrite', s => s.put({ rate: b.sampleRate, ch }, id)).catch(failed);
+    return op('buffers', 'readwrite', s => s.put({ rate: b.sampleRate, ch }, id));
   },
-  put: song => op('songs', 'readwrite', s => s.put(song, song.id)),
+  async put(song) { delete song.demo; await op('songs', 'readwrite', s => s.put(song, song.id)); emit('stored'); },
+  all: () => op('songs', 'readonly', s => s.getAll()),
+  has: async id => buffers.has(id) || !!await op('buffers', 'readonly', s => s.count(id)),
   get: id => op('songs', 'readonly', s => s.get(id)),
   async sounds(song) { // every sound a saved song uses, without opening it
     const out = new Map(); for (const id of new Set(song.clips.map(c => c.buf))) { const b = buffers.get(id) || await this.buffer(id); if (b) out.set(id, b); } return out;
@@ -371,9 +376,9 @@ export const store = {
     song.clips = song.clips.filter(c => buffers.has(c.buf));
     use(song); this.tidy(); return true;
   },
-  async remove(id) { await op('songs', 'readwrite', s => s.delete(id)); if (localStorage.getItem('offcut-last') === id) localStorage.removeItem('offcut-last'); this.tidy(); },
+  async remove(id, quiet) { if (!quiet) emit('removed', id); await op('songs', 'readwrite', s => s.delete(id)); if (localStorage.getItem('offcut-last') === id) localStorage.removeItem('offcut-last'); this.tidy(); },
   async tidy() { // drop sounds no saved song or undo step uses
-    const keep = new Set([snapshot(), ...S.undo, ...S.redo].flatMap(j => JSON.parse(j).clips.map(c => c.buf)));
+    const keep = new Set(this.hold); [snapshot(), ...S.undo, ...S.redo].forEach(j => JSON.parse(j).clips.forEach(c => keep.add(c.buf)));
     try {
       for (const s of await op('songs', 'readonly', s => s.getAll())) s.clips.forEach(c => keep.add(c.buf)); // if this fails, nothing is dropped
       for (const k of await op('buffers', 'readonly', s => s.getAllKeys())) if (!keep.has(k)) await op('buffers', 'readwrite', s => s.delete(k)); } catch {}

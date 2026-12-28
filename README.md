@@ -20,6 +20,8 @@ It installs into `~/offcut-studio-main` (Python, Deno, cloudflared and the Pytho
 
 **Hosting your own copy of the app:** put the `web` folder on any https static host and start the server with `OFFCUT_APP=https://your-app-address`.
 
+**Sync:** `api/sync.js` runs on Vercel and needs a private Blob store connected to the project, plus a `BLOB_READ_WRITE_TOKEN`, which connecting the store sets. Devices encrypt everything with a key made from the sync code (PBKDF2, AES-GCM), so the store only holds unreadable data and a lost code can't be recovered. Clips made from notes travel as notes; recordings and imports as 16-bit FLAC. Limits fit Vercel's free plan and can be changed with `SYNC_MB_EACH` (250), `SYNC_MB_ALL` (900) and `SYNC_STUDIOS` (10). Without a store, the rest of the app works as before.
+
 ## What runs where
 
 | On the phone | On the studio server |
@@ -41,6 +43,7 @@ Without the server the left column still works, so the `web` folder can sit on a
 - **Loops and Drummer**: ready-made parts in your key, chords and tempo, and a drummer you steer by dragging a dot. Both write notes you can edit.
 - **Loop a track** a set number of times or to the end of the song, or repeat one part while you listen (L).
 - **Effects**: reverb, echo, tone, grit, chorus, filter, and ready-made presets.
+- **Sync**: the same projects, preferences and server link on every device that has your sync code. If two devices change one project, both versions are kept.
 - **Several at once**: Shift-click clips or track names, drag a box across empty space (hold first on a phone), or Ctrl+A. Then move, copy, split, adjust or delete them together.
 - **Speed**: a clip's speed can change with or without its pitch (Adjust, Keep the pitch).
 - **Track order**: drag a track's name up or down (hold first on a phone).
