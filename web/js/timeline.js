@@ -9,7 +9,8 @@ export const view = { pps: 40, x: 0, y: 0, snap: true, follow: true };
 let cv, g, W = 0, H = 0, dpr = 1, drag = null, dirty = true, snapLine = null, vel = 0, level = 0;
 const pointers = new Map();
 export const redraw = () => { dirty = true; };
-const X = t => HEAD + (t - view.x) * view.pps, T = x => (x - HEAD) / view.pps + view.x;
+let vx = 0, head = 0, lastFrame = 0; // vx: view.x on whole screen pixels, so nothing shimmers while scrolling. head: the playhead as drawn
+const X = t => HEAD + (t - vx) * view.pps, T = x => (x - HEAD) / view.pps + view.x;
 const minX = () => -10 / view.pps;
 const bound = () => {
   view.x = clamp(view.x, minX(), Math.max(minX(), Math.max(songEnd(), engine.rec ? engine.now() : 0) + 8 - (W - HEAD) / view.pps * 0.5));
@@ -31,7 +32,7 @@ export function fit() {
   const end = Math.max(songEnd(), 4); view.pps = clamp((W - HEAD - 28) / end, 2, 400); view.x = minX(); view.y = 0; redraw();
 }
 export function zoomTo(pps, cx = W / 2) { const t = T(cx); view.pps = clamp(pps, 2, 600); view.x = t - (cx - HEAD) / view.pps; bound(); redraw(); }
-export function reveal(t) { if (X(t) < HEAD || X(t) > W - 20) { view.x = t - 30 / view.pps; bound(); } redraw(); }
+export function reveal(t) { const x = HEAD + (t - view.x) * view.pps; if (x < HEAD || x > W - 20) { view.x = t - 30 / view.pps; bound(); } redraw(); }
 export function pop(ids) { ids.forEach((id, i) => born.set(id, performance.now() + i * 70)); redraw(); }
 export function showTrack(id) { const i = S.song.tracks.findIndex(t => t.id === id); if (i < 0) return; const y = i * LANE; if (y < view.y) view.y = y; if (y + LANE > view.y + H - RULER) view.y = y + LANE - (H - RULER); bound(); redraw(); }
 
@@ -51,6 +52,7 @@ export function snapTime(t, skip, edges = [0]) { // edges: offsets of the moving
 }
 
 function hit(x, y) {
+  vx = view.x;
   if (y < RULER) return { kind: 'ruler' };
   const lane = Math.floor((y - RULER + view.y) / LANE), tr = S.song.tracks[lane]; if (!tr) return { kind: 'void' };
   const sel = clipById(S.selected);
@@ -80,14 +82,14 @@ function down(e) {
   else if (h.kind === 'left' || h.kind === 'right') { d.mode = h.kind; d.before = snapshot(); d.c0 = { ...h.clip }; }
   else if (h.kind === 'clip') { if (e.pointerType === 'mouse' || h.clip.id === S.selected) d.eager = true; else d.hold = setTimeout(() => d.mode === 'wait' && grabClip(d), 240); }
 }
-function scrub(x) { const t = Math.max(0, T(clamp(x, HEAD, W))); engine.seek(view.snap ? snapTime(t) : t); snapLine = null; redraw(); }
+function scrub(x) { view.follow = true; const t = Math.max(0, T(clamp(x, HEAD, W))); engine.seek(view.snap ? snapTime(t) : t); snapLine = null; redraw(); }
 function move(e) {
   const p = pointers.get(e.pointerId); if (!p || !drag) return;
   const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, d = drag; const dx = x - p.x; p.x = x; p.y = y;
   if (d.mode === 'pinch') { const [a, b] = [...pointers.values()]; if (!b) return; const mid = (a.x + b.x) / 2; view.pps = clamp(d.pps0 * Math.abs(a.x - b.x) / d.d0, 2, 600); view.x = d.t0 - (mid - HEAD) / view.pps; bound(); return redraw(); }
   d.x = x; d.y = y;
   if (d.mode === 'wait' && Math.hypot(x - d.x0, y - d.y0) > 7) { clearTimeout(d.hold); if (d.eager) grabClip(d); else d.mode = 'pan'; }
-  if (d.mode === 'pan') { view.x = d.vx - (x - d.x0) / view.pps; view.y = d.vy - (y - d.y0); vel = vel * 0.6 + dx * 0.4; if (engine.playing) view.follow = false; bound(); redraw(); }
+  if (d.mode === 'pan') { view.x = d.vx - (x - d.x0) / view.pps; view.y = d.vy - (y - d.y0); vel = vel * 0.6 + dx * 0.4; d.at = performance.now(); if (engine.playing) view.follow = false; bound(); redraw(); }
   if (d.mode === 'scrub') scrub(x);
   apply();
 }
@@ -117,13 +119,27 @@ function up(e) {
     if (d.kind === 'clip') { S.selected = S.selected === d.clip.id ? null : d.clip.id; navigator.vibrate?.(6); if (!d.eager || !S.selected) {} emit('select'); }
     else { if (S.selected) { S.selected = null; emit('select'); } else scrub(d.x); }
   }
-  if (d.mode !== 'pan') vel = 0;
+  if (d.mode !== 'pan' || performance.now() - d.at > 60) vel = 0; // a finger that stopped first doesn't fling
   drag = null; redraw();
 }
 
+// Waveforms are drawn once into small pictures and then just moved, which keeps scrolling smooth on phones.
+const TILE = 256, tiles = new Map(), spare = []; let frameNo = 0;
+function tile(sig, k, c, pk, width, height, color, perPx) {
+  const key = sig + k; let t = tiles.get(key); if (t) { t.used = frameNo; return t.cv; }
+  const cv = spare.pop() || document.createElement('canvas'), q = cv.getContext('2d'), pw = Math.round(TILE * dpr), ph = Math.max(1, Math.round(height * dpr)); cv.width = pw; cv.height = ph; q.setTransform(pw / TILE, 0, 0, ph / height, 0, 0); q.fillStyle = color;
+  const mid = height / 2, amp = mid - 2, end = Math.min(TILE, width - k * TILE); q.fillRect(0, mid - 0.5, end, 1); q.beginPath();
+  for (let x = 0; x < end; x++) {
+    const px = k * TILE + x, i = c.off * PEAK_RATE + px * perPx, e = Math.max(i + 1, i + perPx), st = Math.max(1, (e - i) / 10); let m = 0;
+    for (let j = i; j < e; j += st) m = Math.max(m, pk[j | 0] || 0);
+    const v = Math.min(1, (m * envelope(c, px / view.pps) * c.gain) ** 0.7 * 1.04) * amp; if (v > 0.5) q.rect(x, mid - v, 1, v * 2);
+  }
+  q.fill(); tiles.set(key, { cv, used: frameNo }); return cv;
+}
+function dropTiles() { if (tiles.size > 48) for (const [k, t] of tiles) if (t.used !== frameNo) { tiles.delete(k); if (spare.length < 24) spare.push(t.cv); } }
 function drawClip(c, tr, y, now, playT) {
   const lifted = drag?.mode === 'move' && drag.clip.id === c.id, sel = S.selected === c.id;
-  const x0 = X(c.start), x1 = X(c.start + c.dur); if (x1 < HEAD - 5 || x0 > W + 5) return;
+  const x0 = Math.round(X(c.start) * dpr) / dpr, x1 = x0 + c.dur * view.pps; if (x1 < HEAD - 5 || x0 > W + 5) return;
   const age = calm.matches ? 1 : clamp((now - (born.get(c.id) ?? -1e9)) / 320, 0, 1); if (age < 1) dirty = true; else born.delete(c.id);
   const ease = 1 - (1 - age) ** 3, w = Math.max(3, x1 - x0 - 1), h = LANE - 4, top = y + 2, solid = set.clips === 'solid', color = colorOf(tr), k = tone(color), bar = Math.round((LANE < 50 * U ? 13 : 16) * U), rad = Math.min(4 * U, w / 2);
   const anySolo = S.song.tracks.some(t => t.solo), quiet = c.muted || tr.mute || (anySolo && !tr.solo);
@@ -132,16 +148,8 @@ function drawClip(c, tr, y, now, playT) {
   g.fillStyle = solid ? color : k.body; g.beginPath(); g.roundRect(x0, top, w, h, rad); g.fill(); g.shadowColor = 'transparent'; g.clip();
   const pk = peaksOf(c.buf);
   if (pk) {
-    const room = h - bar, mid = top + bar + room / 2, amp = room / 2 - 2, from = Math.max(x0, HEAD - 4), to = Math.min(x0 + w, W + 4), perPx = c.rate * PEAK_RATE / view.pps, px = X(playT);
-    g.fillStyle = solid ? C.on : k.wave; g.fillRect(from, mid - 0.5, to - from, 1); g.beginPath();
-    for (let x = x0 + Math.floor(from - x0); x < to; x++) {
-      const i = c.off * PEAK_RATE + (x - x0) * perPx, e = Math.max(i + 1, i + perPx), st = Math.max(1, (e - i) / 10); let m = 0;
-      for (let j = i; j < e; j += st) m = Math.max(m, pk[j | 0] || 0);
-      m *= envelope(c, (x - x0) / view.pps) * c.gain * ease;
-      if (engine.playing && !quiet && !calm.matches) { const d = (x - px) / 22; if (d > -3 && d < 3) m *= 1 + 0.45 * level * Math.exp(-d * d); }
-      const v = Math.min(1, m ** 0.7 * 1.04) * amp; if (v > 0.5) g.rect(x, mid - v, 1, v * 2);
-    }
-    g.fill();
+    const room = h - bar, color = solid ? C.on : k.wave, perPx = c.rate * PEAK_RATE / view.pps, sig = [c.buf, c.off, c.dur, c.rate, c.gain, c.fadeIn, c.fadeOut, view.pps, room, dpr, color, ''].join();
+    for (let n = Math.max(0, Math.floor((HEAD - 4 - x0) / TILE)); x0 + n * TILE < Math.min(x0 + w, W + 4); n++) g.drawImage(tile(sig, n, c, pk, w, room, color, perPx), x0 + n * TILE, top + bar + room * (1 - ease) / 2, TILE, room * ease);
   }
   if (c.fadeIn || c.fadeOut) { g.fillStyle = C.low + '99'; g.strokeStyle = solid ? C.on : k.wave; g.lineWidth = 1; for (const [f, a, b] of [[c.fadeIn, x0, 1], [c.fadeOut, x0 + w, -1]]) if (f) { const e = a + b * f * view.pps; g.beginPath(); g.moveTo(a, top + h); g.lineTo(a, top + bar); g.lineTo(e, top + bar); g.closePath(); g.fill(); g.beginPath(); g.moveTo(a, top + h); g.lineTo(e, top + bar); g.stroke(); } }
   if (!solid) { g.fillStyle = color; g.fillRect(x0, top, w, bar); }
@@ -153,7 +161,7 @@ function drawClip(c, tr, y, now, playT) {
   } else if (!solid) { g.globalAlpha = quiet ? 0.3 : 0.8 * ease; g.lineWidth = 1; g.strokeStyle = k.edge; g.beginPath(); g.roundRect(x0 + 0.5, top + 0.5, w - 1, h - 1, rad); g.stroke(); g.globalAlpha = 1; }
 }
 function draw(now) {
-  const t = engine.now(); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = C.low; g.fillRect(0, 0, W, H);
+  vx = Math.round(view.x * view.pps * dpr) / dpr / view.pps; frameNo++; const t = engine.playing ? head : engine.now(); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = C.low; g.fillRect(0, 0, W, H);
   const n = S.song.tracks.length;
   for (let i = 0; i < n; i++) { const y = RULER + i * LANE - view.y; g.fillStyle = i % 2 ? C.low : C.bg; g.fillRect(HEAD, y, W, LANE); g.fillStyle = C.ink + '12'; g.fillRect(HEAD, y + LANE - 1, W, 1); }
   const own = snapStep(), step = own * view.pps >= 7 ? own : gridStep(), bar = 240 / S.song.bpm;
@@ -169,8 +177,8 @@ function draw(now) {
   const tick = lab / (bars ? 4 : 5); if (tick * view.pps > 5) { g.fillStyle = C.ink + '30'; for (let k = Math.max(0, Math.floor(view.x / tick)); ; k++) { const x = X(k * tick); if (x > W) break; g.fillRect(Math.round(x), RULER - 4 * U, 1, 4 * U); } }
   for (let k = Math.max(0, Math.floor(view.x / lab)); ; k++) { const x = X(k * lab); if (x > W) break; g.fillStyle = C.ink + '55'; g.fillRect(Math.round(x), RULER * 0.4, 1, RULER); g.fillStyle = C.dim; const v = k * lab; g.fillText(bars ? Math.round(v / bar) + 1 : `${v / 60 | 0}:${String(v % 60 | 0).padStart(2, '0')}${lab < 1 && v % 1 ? '.5' : ''}`, x + 4 * U, RULER * 0.46); }
   // Playhead
-  const x = X(t); if (x >= HEAD - 1) { g.fillStyle = C.ink; if (engine.playing && !calm.matches) { const q = g.createLinearGradient(x - 46, 0, x, 0); q.addColorStop(0, C.ink + '00'); q.addColorStop(1, C.ink + Math.round((0.05 + Math.min(1, level) * 0.18) * 255).toString(16).padStart(2, '0')); g.fillStyle = q; g.fillRect(x - 46, RULER, 46, H); g.fillStyle = C.ink; } g.fillRect(x - 0.75, RULER * 0.5, 1.5, H); g.beginPath(); g.moveTo(x - 6 * U, RULER * 0.38); g.lineTo(x + 6 * U, RULER * 0.38); g.lineTo(x + 6 * U, RULER * 0.7); g.lineTo(x, RULER); g.lineTo(x - 6 * U, RULER * 0.7); g.fill(); }
-  g.fillStyle = C.up; g.fillRect(0, 0, HEAD, RULER); g.fillStyle = C.low; g.fillRect(0, RULER, HEAD, H);
+  const x = HEAD + (t - view.x) * view.pps; if (x >= HEAD - 1) { g.fillStyle = C.ink; if (engine.playing && !calm.matches) { const q = g.createLinearGradient(x - 46, 0, x, 0); q.addColorStop(0, C.ink + '00'); q.addColorStop(1, C.ink + Math.round((0.05 + Math.min(1, level) * 0.18) * 255).toString(16).padStart(2, '0')); g.fillStyle = q; g.fillRect(x - 46, RULER, 46, H); g.fillStyle = C.ink; } g.fillRect(x - 0.75, RULER * 0.5, 1.5, H); g.beginPath(); g.moveTo(x - 6 * U, RULER * 0.38); g.lineTo(x + 6 * U, RULER * 0.38); g.lineTo(x + 6 * U, RULER * 0.7); g.lineTo(x, RULER); g.lineTo(x - 6 * U, RULER * 0.7); g.fill(); }
+  g.fillStyle = C.up; g.fillRect(0, 0, HEAD, RULER); g.fillStyle = C.low; g.fillRect(0, RULER, HEAD, H); dropTiles();
 }
 function drawRec(t) {
   const r = engine.rec, i = S.song.tracks.findIndex(x => x.id === r.track); if (i < 0) return; const y = RULER + i * LANE - view.y + 2, x0 = X(r.at), w = Math.max(4, X(t) - x0), h = LANE - 4;
@@ -180,11 +188,20 @@ function drawRec(t) {
 let headMove = () => {};
 export function frame(now) {
   level += ((engine.playing ? engine.level() : 0) - level) * 0.35;
+  const dt = Math.min(0.1, Math.max(0, now - lastFrame) / 1000); lastFrame = now;
   if (engine.playing) {
-    const x = X(engine.now()), wide = W - HEAD; if (view.follow && (set.follow || engine.rec) && drag?.mode !== 'move' && x > HEAD + wide * 0.62) { view.x += (x - HEAD - wide * 0.62) / view.pps * (calm.matches ? 1 : 0.18); bound(); } dirty = true;
-  }
+    // The sound clock moves in uneven steps on phones, so the drawn playhead runs on screen time and is only nudged towards it.
+    const real = engine.now(), waiting = engine.ctx.currentTime < engine.base; head += dt; const off = real - head; head = waiting || Math.abs(off) > 0.12 ? real : head + off * Math.min(1, dt * 3);
+    const room = W - HEAD, at = (head - view.x) * view.pps;
+    if (!view.follow && !pointers.size && Math.abs(vel) <= 0.3 && at >= 0 && at <= room * 0.62) view.follow = true; // scrolled away earlier, and the playhead is back in view
+    if (view.follow && (set.follow || engine.rec) && !pointers.size) { // never while a finger is on the timeline
+      const want = head - room * 0.62 / view.pps, gap = (want - view.x) * view.pps;
+      if (gap > 0) { vel = 0; if (gap < view.pps * dt + 1.5 || calm.matches) view.x = want; else view.x += dt + (want - view.x) * (1 - Math.exp(-dt / 0.12)); bound(); } else if (at < 0 && Math.abs(vel) <= 0.3) { view.x = head - 30 / view.pps; bound(); }
+    }
+    dirty = true;
+  } else head = engine.now();
   if (drag?.mode === 'move' || drag?.mode === 'left' || drag?.mode === 'right') { const e = drag.x > W - 34 ? 1 : drag.x < HEAD + 20 && view.x > 0 ? -1 : 0; if (e) { view.x = Math.max(minX(), view.x + e * 5 / view.pps); apply(); dirty = true; } }
-  else if (!drag && Math.abs(vel) > 0.3) { view.x -= vel / view.pps; vel *= 0.94; bound(); dirty = true; }
+  else if (!drag && Math.abs(vel) > 0.3) { const k = dt * 60; view.x -= vel * k / view.pps; vel *= 0.94 ** k; bound(); dirty = true; }
   if (dirty) { dirty = false; draw(now); headMove(view.y); }
 }
 export function initTimeline(canvas, onHeadMove) {
@@ -198,6 +215,7 @@ export function initTimeline(canvas, onHeadMove) {
   cv.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && !drag) { const r = cv.getBoundingClientRect(), k = hit(e.clientX - r.left, e.clientY - r.top).kind; cv.style.cursor = { left: 'ew-resize', right: 'ew-resize', clip: 'grab', ruler: 'pointer' }[k] || 'default'; } });
   cv.addEventListener('wheel', e => { e.preventDefault(); const r = cv.getBoundingClientRect(); if (e.ctrlKey || e.metaKey) zoomTo(view.pps * Math.exp(-e.deltaY * 0.01), e.clientX - r.left); else { if (e.shiftKey) view.x += e.deltaY / view.pps; else { view.x += e.deltaX / view.pps; view.y += e.deltaY; } view.follow = false; bound(); redraw(); } }, { passive: false });
   for (const n of ['change', 'seek', 'transport', 'select']) on(n, () => { if (n === 'change') { if (!drag) measure(); bound(); } redraw(); });
+  on('seek', () => { head = engine.now(); if (engine.playing) view.follow = true; }); on('ended', () => { if (view.follow && set.follow) reveal(0); });
   watch(() => { measure(); bound(); redraw(); }); // a setting changed
   document.fonts?.ready.then(redraw);
 }
