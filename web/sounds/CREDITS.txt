@@ -7,3 +7,12 @@ Drum kit: Virtuosity Drums, performed by Austin McMahon. CC0 (public domain).
 https://github.com/sfzinstruments/virtuosity_drums   Changes: microphones mixed, trimmed, levelled.
 
 Beat machine, Trap kit, Percussion, 808 bass and the synths are made by Offcut itself.
+
+Voices
+Adlibs (adlib.mp3) and vocal chops (chop.mp3): Freesound recordings by metrostock99, Sadiquecat, unfa,
+schroedel, jayfrosting, dastudiospr and wenter13, via github.com/vladmihaiP/strudel-samples. CC0 (public domain).
+Changes: trimmed, levelled, tuned, layered into a crowd, echoed.
+"Go", "Wow" and "Yes" in the adlibs, and both counting kits (counthi.mp3, countlo.mp3): Speech Commands v0.02 by
+Pete Warden, Google. Creative Commons Attribution 4.0. https://arxiv.org/abs/1804.03209
+https://creativecommons.org/licenses/by/4.0/   Changes: cleaned up, brightened, trimmed, levelled.
+Oohs and synth voices (oohs.mp3, vox.mp3): FluidR3 GM, as above.

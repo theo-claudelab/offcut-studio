@@ -290,7 +290,7 @@ async function splitStems(id, ai, keep, join) {
     if (join) { const f = items[0].buffer, m = new AudioBuffer({ length: f.length, numberOfChannels: 2, sampleRate: f.sampleRate }); for (let ch = 0; ch < 2; ch++) { const d = m.getChannelData(ch); for (const it of items) { const x = it.buffer.getChannelData(Math.min(ch, it.buffer.numberOfChannels - 1)); for (let i = 0; i < d.length && i < x.length; i++) d[i] += x[i]; } } items = [{ name: keep.includes('vocals') ? c.name + ' remix' : c.name + ' instrumental', buffer: m }]; }
     const ids = []; edit(song => {
       const src = clipById(id), i = song.tracks.findIndex(t => t.id === src.track), base = song.tracks[i]; src.muted = true;
-      items.forEach((it, k) => { const t = makeTrack(it.name, { vol: base.vol, pan: base.pan, fx: { ...base.fx }, ...(base.space && { space: { ...base.space } }), ...(it.ci !== undefined && { ci: it.ci }) }); song.tracks.splice(i + 1 + k, 0, t); const n = { ...src, id: uid(), track: t.id, name: it.name, muted: false, buf: addBuffer(it.buffer), off: 0 }; delete n.part; n.dur = Math.min(src.dur, it.buffer.duration / src.rate); song.clips.push(n); ids.push(n.id); });
+      items.forEach((it, k) => { const t = makeTrack(it.name, { vol: base.vol, pan: base.pan, fx: { ...base.fx }, ...(base.space && { space: structuredClone(base.space) }), ...(it.ci !== undefined && { ci: it.ci }) }); song.tracks.splice(i + 1 + k, 0, t); const n = { ...src, id: uid(), track: t.id, name: it.name, muted: false, buf: addBuffer(it.buffer), off: 0 }; delete n.part; n.dur = Math.min(src.dur, it.buffer.duration / src.rate); song.clips.push(n); ids.push(n.id); });
     });
     closeSheet(); S.selected = ids[0]; emit('select'); showTrack(clipById(ids.at(-1)).track); pop(ids); toast('Done. The original is turned off, not deleted.');
   } catch (e) { const m = oops(e); if (m && !w.signal.aborted) { closeSheet(); toast(m); } }
@@ -451,6 +451,7 @@ addEventListener('keydown', e => {
   else if (k === 'escape' && S.sel.size) unpick(); else hit = false; if (hit) e.preventDefault();
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { if (engine.rec) stopRec(); store.save(); } });
+addEventListener('pagehide', () => engine.leave()); addEventListener('pageshow', () => engine.back());
 
 // Behind the clock: the sound's spectrum when there's room, and a level meter along the bottom.
 const viz = $('#viz'), vg = viz.getContext('2d'); let bins, bars = [], vw = 0, vh = 0, va = 0, vb = 0, lev = 0, top = 0, topAt = 0;

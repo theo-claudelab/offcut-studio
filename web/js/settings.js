@@ -3,7 +3,7 @@ const KEY = 'offcut-settings';
 export const DEFAULTS = {
   size: 'auto', lanes: 'auto', clips: 'detail', motion: true, ruler: 'time', grid: 'auto', follow: true,
   count: 1, metro: false, click: 0.35, mic: '', echo: false, noise: false, agc: false, sort: 'recent',
-  what: 'mix', format: 'mp3', kbps: 256, bits: 24, rate: 44100, channels: 2, level: 'as', fade: 0, artist: '', projectAudio: 'flac',
+  what: 'mix', format: 'mp3', kbps: 256, bits: 24, rate: 44100, channels: 2, level: 'as', fade: 0, artist: '', projectAudio: 'flac', favs: '',
 };
 const saved = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
 export const set = { ...DEFAULTS, ...saved() };
@@ -11,7 +11,7 @@ for (const k in DEFAULTS) if (typeof set[k] !== typeof DEFAULTS[k]) set[k] = DEF
 const watchers = [];
 export const watch = fn => watchers.push(fn);
 export function put(k, v) { if (typeof k === 'object') Object.assign(set, k); else set[k] = v; try { localStorage.setItem(KEY, JSON.stringify(set)); } catch {} applySize(); watchers.forEach(f => f(k)); }
-export const reset = () => put({ ...DEFAULTS });
+export const reset = () => put({ ...DEFAULTS, favs: set.favs }); // favorite loops aren't a setting to put back
 
 const still = matchMedia('(prefers-reduced-motion:reduce)');
 export const calm = { get matches() { return still.matches || !set.motion; } };

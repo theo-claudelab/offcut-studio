@@ -98,7 +98,7 @@ async function round() {
   box.songs ||= {}; box.sounds ||= {}; sync.why = '';
   // Preferences and the server link: whichever side changed wins. On a new device that's the synced ones.
   let p = prefsNow(), l = linkText(); const far = box.prefs;
-  if (box.prefs && (first || (p === me.prefs && box.prefs !== me.farPrefs))) { if (box.prefs !== p) { usePrefs(box.prefs); p = prefsNow(); } } else if (first || p !== me.prefs) { box.prefs = p; dirty ||= p !== far; }
+  if (box.prefs && (first || (p === me.prefs && box.prefs !== me.farPrefs))) { if (box.prefs !== p) { const mine = set.favs; usePrefs(box.prefs); if (first && mine) put('favs', [...new Set([...set.favs.split(','), ...mine.split(',')].filter(Boolean))].join()); p = prefsNow(); if (first && mine) { dirty ||= box.prefs !== p; box.prefs = p; } } } else if (first || p !== me.prefs) { box.prefs = p; dirty ||= p !== far; }
   const was = { prefs: p, farPrefs: box.prefs, link: me.link, farLink: me.farLink };
   if (!(l && nearby(JSON.parse(l)))) {
     const theirs = box.link || ''; if (first ? theirs && !(l && server.on) : l === me.link && theirs !== me.farLink) { if (theirs !== l) { await useLink(theirs ? JSON.parse(theirs) : {}); hooks.link(); l = theirs; } } else if (theirs !== l) { box.link = l; dirty = true; }

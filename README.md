@@ -38,9 +38,9 @@ Without the server the left column still works, so the `web` folder can sit on a
 - **Piano and guitar** are the weakest parts of this AI model, especially piano. Vocals, drums and bass are strong.
 - Only use sounds you have the right to use. Downloading may be against a site's terms.
 - **Settings** (sliders button): interface size (automatic, small to extra large), track height, themes, grid, ruler, count-in, microphone, export defaults, storage, server.
-- **Space**: place each track around your head for headphones, near or far, high or low, still or moving in time with the song. Exports keep it.
-- **50 instruments**, chords that play themselves, and a **Change instrument** button that keeps the notes.
-- **Loops and Drummer**: ready-made parts in your key, chords and tempo, and a drummer you steer by dragging a dot. Both write notes you can edit.
+- **Space**: place each track around your head for headphones, near or far, high or low. Let it circle in time with the song, or give it timed moves: tap "Around me" or "Behind me", or press Play and drag to record a path. Exports keep it.
+- **56 instruments and voices**, chords that play themselves, and a **Change instrument** button that keeps the notes.
+- **Loops and Drummer**: 316 ready-made parts in your key, chords and tempo, with adlibs and vocals, filtered by genre, kind or search, and a star to keep favorites; and a drummer you steer by dragging a dot. Both write notes you can edit.
 - **Loop a track** a set number of times or to the end of the song, or repeat one part while you listen (L).
 - **Effects**: reverb, echo, tone, grit, chorus, filter, and ready-made presets.
 - **Sync**: the same projects, preferences and server link on every device that has your sync code. If two devices change one project, both versions are kept.

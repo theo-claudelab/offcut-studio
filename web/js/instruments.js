@@ -52,8 +52,14 @@ export const INST = [
   { id: 'sub', name: '808 bass', icon: 'bass', fam: 2, notes: span(24, 61, 6), made: 1, gain: 0.5, rel: 0.08, oct: 2 },
   { id: 'trap', made: 1, name: 'Trap kit', icon: 'drums', fam: 7, drums: ['Kick', 'Snare', 'Hat', 'Open hat', 'Clap', '808', 'High 808', 'Snap', 'Crash', 'Rim', 'Tick', 'Riser'], gain: 0.8 },
   { id: 'perc', made: 1, name: 'Percussion', icon: 'drums', fam: 7, drums: ['High conga', 'Low conga', 'Slap', 'High bongo', 'Low bongo', 'Shaker', 'Tambourine', 'Wood block', 'Claves', 'Cowbell', 'Guiro', 'Triangle'], gain: 0.8 },
+  { id: 'adlib', name: 'Adlibs', icon: 'vocals', fam: 8, more: 'vox', drums: ['Hey', 'Ayy', 'Ah yeah', 'Oh yeah', 'Ooh', 'Woo', 'Let’s go', 'Go', 'Wow', 'Yes', 'Crowd hey', 'Echo ayy'], gain: 0.9 },
+  { id: 'counthi', name: 'Count and call', icon: 'vocals', fam: 8, more: 'vox', drums: ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Go', 'Stop', 'Up', 'Down'], gain: 0.9 },
+  { id: 'countlo', name: 'Count, low voice', icon: 'vocals', fam: 8, more: 'vox', drums: ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Go', 'Stop', 'Up', 'Down'], gain: 0.9 },
+  { id: 'chop', name: 'Vocal chops', icon: 'vocals', fam: 8, more: 'vox', notes: [51, 58, 61, 66], gain: 0.9, rel: 0.06, oct: 4, chords: 1 },
+  { id: 'oohs', name: 'Oohs', icon: 'vocals', fam: 8, more: 'vox', notes: span(43, 86, 5), gain: 3.3, rel: 0.25, oct: 4, chords: 1 },
+  { id: 'vox', name: 'Synth voices', icon: 'vocals', fam: 8, more: 'vox', notes: span(43, 86, 5), gain: 3, rel: 0.3, oct: 4, chords: 1 },
 ];
-export const FAMILIES = ['Keys', 'Guitars', 'Bass', 'Strings and choir', 'Wind and brass', 'Bells and mallets', 'Synths', 'Drums'];
+export const FAMILIES = ['Keys', 'Guitars', 'Bass', 'Strings and choir', 'Wind and brass', 'Bells and mallets', 'Synths', 'Drums', 'Voices'];
 export const instOf = id => INST.find(i => i.id === id) || INST[0];
 export const files = () => ['sounds/index.json', ...INST.filter(i => !i.made && !i.more).map(i => `sounds/${i.id}.mp3`)];
 export const NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
@@ -63,7 +69,7 @@ const hz = n => 440 * 2 ** ((n - 69) / 12), bank = new Map();
 const grab = async url => { const r = await fetch(url); if (!r.ok) throw new Error(url); return r; };
 const index = {};
 async function pack(id) {
-  const from = instOf(id).more ? 'more' : 'index'; index[from] ||= grab(`sounds/${from}.json`).then(r => r.json()); let all; try { all = await index[from]; } catch (e) { index[from] = null; throw e; }
+  const m = instOf(id).more, from = m === 1 ? 'more' : m || 'index'; index[from] ||= grab(`sounds/${from}.json`).then(r => r.json()); let all; try { all = await index[from]; } catch (e) { index[from] = null; throw e; }
   const raw = await (await grab(`sounds/${id}.mp3`)).arrayBuffer(); return Promise.all(all[id].map(async ([k, at, n]) => [k, await ready(raw.slice(at, at + n))]));
 }
 async function ready(bytes) {

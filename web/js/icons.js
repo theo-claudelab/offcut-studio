@@ -1,5 +1,6 @@
 const p = (d, x = '') => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" ${x} aria-hidden="true">${d}</svg>`;
 export const I = {
+  star: p('<path d="m12 3.500 2.600 5.400 5.900.800-4.300 4.100 1 5.900-5.200-2.800-5.200 2.800 1-5.900-4.300-4.100 5.900-.800z"/>'),
   loop: p('<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>'), cycle: p('<path d="M4 9V6h16v3M4 20h16M4 13v3M20 13v3"/><path d="m9 11 6 3.500-6 3.500z"/>'), space: p('<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="2.500" y="14" width="4.500" height="7" rx="1.800"/><rect x="17" y="14" width="4.500" height="7" rx="1.800"/>'),
   blocks: p('<rect x="3" y="4" width="11" height="4.500" rx="1.200"/><rect x="8" y="10" width="13" height="4.500" rx="1.200"/><rect x="3" y="16" width="8" height="4.500" rx="1.200"/>'), swap: p('<path d="M9 17V5l9-2v5"/><circle cx="6.500" cy="17" r="2.500"/><path d="M14 15h7l-2.500-2.500M21 19h-7l2.500 2.500"/>'), bell: p('<path d="M3 7h18M5 11h14M7 15h10M9 19h6"/><path d="M12 4v18" opacity=".35"/>'),
   down: p('<path d="m6 9 6 6 6-6"/>'), undo: p('<path d="M8 5 4 9l4 4M4 9h10a6 6 0 0 1 0 12h-3"/>'), redo: p('<path d="m16 5 4 4-4 4M20 9H10a6 6 0 0 0 0 12h3"/>'),

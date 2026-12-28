@@ -229,6 +229,9 @@ export const engine = {
     this.nextBeat = Math.ceil(from / (60 / S.song.bpm) - 1e-6);
     emit('transport');
   },
+  // Closing or reloading the page with sound running can freeze the browser, so the sound is cut first, and joined up again if the page comes back.
+  leave() { if (!this.ctx) return; this.pause(); this.master.limit.disconnect(); this.out.disconnect(); this.ctx.suspend(); this.left = true; },
+  back() { if (!this.left) return; this.left = false; this.master.limit.connect(this.out).connect(this.ctx.destination); },
   pause() { if (!this.playing) return; this.pos = this.now(); this.playing = false; this.silence(); emit('transport'); },
   seek(t) { t = Math.max(0, t); if (this.playing && !this.rec) this.play(t); else if (!this.rec) this.pos = t; emit('seek'); },
   click(when, strong) {
